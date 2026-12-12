@@ -1,0 +1,103 @@
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+const vendor = join(root, 'src/renderer/vendor/dawnui')
+const out = join(root, 'src/renderer/dawnui')
+const read = (p) => readFileSync(join(root, p), 'utf8')
+const failures = []
+const check = (ok, message) => { if (!ok) failures.push(message) }
+
+/* ---------- vendor files ---------- */
+const required = [
+  'core.js', 'set-04.js', 'set-05.js', 'set-06.js', 'set-08.js', 'set-07/kit.js',
+  'base.css', 'set-04.css', 'set-05.css', 'set-06.css', 'set-08.css', 'set-07/kit.css',
+  'LICENSE.md', 'NOTICE.md'
+]
+for (const file of required) check(existsSync(join(vendor, file)), `缺少 vendor 文件：${file}`)
+
+const set07 = existsSync(join(vendor, 'set-07'))
+  ? readdirSync(join(vendor, 'set-07')).filter((f) => f.endsWith('.js') && f !== 'kit.js').sort()
+  : []
+check(set07.length === 36, `set-07 组件文件应为 36 个，实际 ${set07.length}`)
+
+/* ---------- every set registers 36 components ---------- */
+const defCount = (text) => (text.match(/(?:^|[\s;}])(?:W7\.)?def\(\s*['"]/g) || []).length
+const sources = {
+  '04': read('src/renderer/vendor/dawnui/set-04.js'),
+  '05': read('src/renderer/vendor/dawnui/set-05.js'),
+  '06': read('src/renderer/vendor/dawnui/set-06.js'),
+  '08': read('src/renderer/vendor/dawnui/set-08.js'),
+  '07': set07.map((f) => read(`src/renderer/vendor/dawnui/set-07/${f}`)).join('\n')
+}
+for (const [id, text] of Object.entries(sources)) {
+  const n = defCount(text)
+  check(n === 36, `集合 ${id} 应注册 36 个组件，实际 ${n}`)
+}
+
+/* ---------- bundle ---------- */
+const bundlePath = join(out, 'dawnui.bundle.js')
+check(existsSync(bundlePath), '缺少 dawnui.bundle.js，请先运行 node scripts/build-dawnui.mjs')
+if (existsSync(bundlePath)) {
+  const bundle = readFileSync(bundlePath, 'utf8')
+  check(bundle.includes('window.DawnUI'), 'bundle 未导出 window.DawnUI')
+  check(!/\beval\s*\(/.test(bundle), 'bundle 不得使用 eval（CSP 禁止）')
+  check(!/new\s+Function\s*\(/.test(bundle), 'bundle 不得使用 new Function（CSP 禁止）')
+  check(bundle.includes('W7.css = (text) =>'), 'bundle 缺少 set-07 运行时 CSS 隔离')
+  check(/localStorage\.setItem\("uim-lang", "zh"\)/.test(bundle), 'bundle 未固定中文语言')
+  for (const file of ['core.js', 'set-04.js', 'set-05.js', 'set-06.js', 'set-08.js', 'set-07/kit.js']) {
+    check(bundle.includes(readFileSync(join(vendor, file), 'utf8').trim().split('\n')[0]), `bundle 未包含 ${file}`)
+  }
+}
+
+/* ---------- generated CSS isolation ---------- */
+const cssPath = join(out, 'dawnui.generated.css')
+check(existsSync(cssPath), '缺少 dawnui.generated.css')
+if (existsSync(cssPath)) {
+  const css = readFileSync(cssPath, 'utf8').replace(/\/\*[\s\S]*?\*\//g, ' ')
+  const keyframes = [...css.matchAll(/@keyframes\s+([\w-]+)/g)].map((m) => m[1])
+  check(keyframes.length > 0, '生成 CSS 中没有关键帧')
+  check(keyframes.every((k) => k.startsWith('dz-')), `关键帧必须全部带 dz- 前缀：${keyframes.filter((k) => !k.startsWith('dz-')).join(', ')}`)
+  const decls = [...css.matchAll(/animation(?:-name)?\s*:\s*([^;}]+)/gi)].map((m) => m[1])
+  const bare = decls.filter((d) => keyframes.some((k) => !k.startsWith('dz-') && d.split(/[\s,]+/).includes(k)))
+  check(bare.length === 0, 'animation 仍引用未加前缀的关键帧')
+  const withoutKeyframes = css.replace(/@keyframes\s+[\w-]+\s*\{[^{}]*(?:\{[^{}]*\}[^{}]*)*\}/g, '')
+  const unscoped = []
+  for (const m of withoutKeyframes.matchAll(/(^|\}|\{)([^{}@]+)\{/g)) {
+    for (const part of m[2].split(',')) {
+      const p = part.trim()
+      if (!p) continue
+      const allowed = p.startsWith('.dz-root') || p.startsWith('.dz-tile-stage') || p.startsWith('.dz-detail-host')
+      if (!allowed) unscoped.push(p)
+    }
+  }
+  check(unscoped.length === 0, `存在未隔离的选择器：${unscoped.slice(0, 5).join(' | ')}`)
+  check(!/(^|\}|\{)\s*\.chip\b/.test(withoutKeyframes), '裸 .chip 规则未隔离，会覆盖墨舟自己的 .chip')
+}
+
+/* ---------- catalogue ---------- */
+const catalog = read('src/renderer/dawnui/catalog.ts')
+for (const id of ['04', '05', '06', '07', '08']) {
+  const m = catalog.match(new RegExp("'" + id + "':\\s*`([\\s\\S]*?)`\\.trim\\(\\)"))
+  check(Boolean(m), `catalog.ts 缺少集合 ${id} 的类型表`)
+  if (m) {
+    const n = m[1].trim().split(/\s+/).length
+    check(n === 36, `catalog.ts 集合 ${id} 类型数应为 36，实际 ${n}`)
+  }
+}
+
+/* ---------- renderer wiring ---------- */
+const app = read('src/renderer/App.tsx')
+check(app.includes('MotionLabPage'), 'App.tsx 未挂载 MotionLabPage')
+const types = read('src/shared/types.ts')
+check(types.includes("| 'motion'"), "AppPage 缺少 'motion'")
+const sidebar = read('src/renderer/components/Sidebar.tsx')
+check(sidebar.includes("id: 'motion'"), '侧栏缺少动效组件库入口')
+
+if (failures.length) {
+  console.error('dawnui assertions FAILED:')
+  for (const f of failures) console.error('  - ' + f)
+  process.exit(1)
+}
+console.log(`dawnui ok: ${set07.length + 5} sources, 180 components, ${Object.keys(sources).length} sets, css isolated`)

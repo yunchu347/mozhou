@@ -1,0 +1,63 @@
+import type { AppSettings } from '../../../shared/types'
+import type {
+  BridgeConnectionStatus,
+  BridgeStatus,
+  ChatMessage,
+  ChatPlatform,
+  MessageSyncCursor,
+  MessageThread
+} from '../../../shared/messaging'
+import type { Store } from '../database'
+import type { MessageWorkerPool } from '../../workers/pool'
+
+export interface BridgeContext {
+  store: Store
+  getSettings: () => AppSettings
+  getToken: (host: string) => string | undefined
+  workers?: MessageWorkerPool
+}
+
+export interface BridgeSnapshot {
+  connection: BridgeConnectionStatus
+  message: string
+  online: boolean
+  threads: MessageThread[]
+  messages: ChatMessage[]
+  /** Number of newly inserted messages the manager should add to unread counts. */
+  unreadByThread?: Record<string, number>
+  /** Incremental cursors to commit with this snapshot. */
+  cursors?: MessageSyncCursor[]
+}
+
+export interface MessageBridge {
+  readonly platform: ChatPlatform
+  readonly bridgeId: string
+  readonly read: boolean
+  readonly write: boolean
+  sync(): Promise<BridgeSnapshot>
+  status(): Promise<BridgeStatus>
+  sendText?(thread: MessageThread, text: string): Promise<ChatMessage>
+  dispose?(): Promise<void> | void
+}
+
+export function emptyBridgeStatus(
+  platform: ChatPlatform,
+  name: string,
+  adapter: string,
+  planned = false
+): BridgeStatus {
+  return {
+    platform,
+    name,
+    adapter,
+    connection: planned ? 'planned' : 'not-configured',
+    online: false,
+    read: !planned,
+    write: false,
+    message: planned ? '预留适配器，尚未配置' : '尚未配置',
+    threadCount: 0,
+    messageCount: 0,
+    planned,
+    setupHint: ''
+  }
+}

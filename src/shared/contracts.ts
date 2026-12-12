@@ -1,0 +1,272 @@
+import type {
+  AppSettings,
+  AssignmentTask,
+  BootstrapPayload,
+  CampusStatus,
+  CaptchaResult,
+  CredentialInput,
+  CredentialStatus,
+  LmsCourse,
+  LmsSyncResult,
+  MessageItem,
+  NotificationItem,
+  UserProfile
+} from './types'
+import type {
+  EhallFormSchema,
+  EhallSubmitPayload,
+  EhallSubmitResult,
+  PortalSubmission
+} from './formTypes'
+import type {
+  BridgeStatus,
+  ChatMessage,
+  ChatPlatform,
+  MessageHistory,
+  MessageSearchHit,
+  MessageSyncResult,
+  MessageThreadView
+} from './messaging'
+import type { TimetableSnapshot } from './timetable'
+import type { HardwareInfo, WorkerStats } from './hardware'
+import type { LlbotStatus } from './llbot'
+
+export const IPC = {
+  appBootstrap: 'app:bootstrap',
+  appRuntime: 'app:runtime',
+  appMinimize: 'app:minimize',
+  appMaximize: 'app:maximize',
+  appClose: 'app:close',
+  appIsMaximized: 'app:is-maximized',
+  appOpenPath: 'app:open-path',
+  appOpenLogs: 'app:open-logs',
+  appCheckUpdate: 'app:check-update',
+  appDiagnostics: 'app:diagnostics',
+  backupList: 'backup:list',
+  backupCreate: 'backup:create',
+  backupRestore: 'backup:restore',
+
+  credentialsStatus: 'credentials:status',
+  credentialsAutofill: 'credentials:autofill',
+  credentialsSet: 'credentials:set',
+  credentialsClear: 'credentials:clear',
+
+  lmsSync: 'lms:sync',
+  lmsCourses: 'lms:courses',
+  lmsProfile: 'lms:profile',
+  lmsTaskDetail: 'lms:task-detail',
+
+  ehallFormSchema: 'ehall:form-schema',
+  ehallSubmit: 'ehall:submit',
+  ehallSubmissions: 'ehall:submissions',
+
+  tasksList: 'tasks:list',
+  tasksApprove: 'tasks:approve',
+  tasksSkip: 'tasks:skip',
+
+  notificationsList: 'notifications:list',
+  notificationsMarkRead: 'notifications:mark-read',
+  notificationsMarkAllRead: 'notifications:mark-all-read',
+
+  messagesList: 'messages:list',
+  messagesHealth: 'messages:health',
+  messagesThreads: 'messages:threads',
+  messagesHistory: 'messages:history',
+  messagesMarkRead: 'messages:mark-read',
+  messagesMarkAllRead: 'messages:mark-all-read',
+  messagesSetThreadFlags: 'messages:set-thread-flags',
+  messagesSend: 'messages:send',
+  messagesSync: 'messages:sync',
+  messagesBridgeStatuses: 'messages:bridge-statuses',
+  messagesSearch: 'messages:search',
+
+  jwglTimetable: 'jwgl:timetable',
+  jwglSync: 'jwgl:sync',
+
+  campusStatus: 'campus:status',
+  campusProbe: 'campus:probe',
+  campusReconnect: 'campus:reconnect',
+
+  settingsGet: 'settings:get',
+  settingsUpdate: 'settings:update',
+
+  captchaStatus: 'captcha:status',
+  captchaSolve: 'captcha:solve',
+
+  llbotStatus: 'llbot:status',
+  llbotStart: 'llbot:start',
+  llbotStop: 'llbot:stop',
+  llbotOpenWebui: 'llbot:open-webui',
+  hardwareInfo: 'hardware:info',
+  performanceStats: 'performance:stats'
+} as const
+
+export type IpcChannel = (typeof IPC)[keyof typeof IPC]
+
+export type AppErrorCode =
+  | 'VALIDATION_FAILED'
+  | 'AUTH_REQUIRED'
+  | 'NETWORK_TIMEOUT'
+  | 'SIDECAR_MISSING'
+  | 'NOT_CONFIGURED'
+  | 'NOT_FOUND'
+  | 'FORM_SCHEMA_FAILED'
+  | 'SUBMIT_FAILED'
+  | 'SUBMIT_UNKNOWN'
+  | 'INTERNAL_ERROR'
+
+export interface AppError {
+  code: AppErrorCode
+  message: string
+  details?: string
+}
+
+export interface AutofillResult {
+  filled: boolean
+  reason: string
+}
+
+export interface BackupInfo {
+  path: string
+  name: string
+  size: number
+  createdAt: string
+}
+
+export interface DiagnosticsSnapshot {
+  version: string
+  platform: string
+  arch: string
+  electron: string
+  chrome: string
+  node: string
+  userDataPath: string
+  databaseBytes: number
+  walBytes: number
+  logBytes: number
+  uptimeSec: number
+  memoryRss: number
+  worker: WorkerStats
+  llbot: LlbotStatus
+  hardware: HardwareInfo
+}
+
+export type AppResult<T> =
+  | { ok: true; value: T }
+  | { ok: false; error: AppError }
+
+export interface RuntimeInfo {
+  version: string
+  buildDate: string
+  platform: string
+  userDataPath: string
+  logsPath: string
+  execPath: string
+  sidecars: {
+    captcha: boolean
+    campus: boolean
+  }
+  hardware?: HardwareInfo
+}
+
+export interface TaskDetail {
+  task: AssignmentTask
+  lmsUrl: string
+  instructions?: string
+}
+
+export interface BridgeHealth {
+  ok: boolean
+  url: string
+  message: string
+  checkedAt: string
+}
+
+export interface UpdateInfo {
+  status: 'idle' | 'checking' | 'available' | 'not-available' | 'error'
+  message: string
+  version?: string
+  checkedAt: string
+}
+
+export interface WindowState {
+  x?: number
+  y?: number
+  width: number
+  height: number
+  maximized: boolean
+}
+
+/**
+ * The renderer-facing API. Every method is implemented in preload and backed
+ * by a validated main-process handler. Keep this interface as the single
+ * source of truth for the bridge.
+ */
+export interface AppApi {
+  getBootstrap: () => Promise<BootstrapPayload>
+  getRuntimeInfo: () => Promise<RuntimeInfo>
+  minimize: () => Promise<void>
+  maximize: () => Promise<boolean>
+  close: () => Promise<void>
+  isMaximized: () => Promise<boolean>
+  openPath: (path: string) => Promise<string>
+  openLogs: () => Promise<string>
+  checkForUpdates: () => Promise<UpdateInfo>
+  getDiagnostics: () => Promise<DiagnosticsSnapshot>
+  listBackups: () => Promise<BackupInfo[]>
+  createBackup: () => Promise<BackupInfo>
+  restoreBackup: (path: string) => Promise<boolean>
+
+  saveCredential: (input: CredentialInput) => Promise<CredentialStatus>
+  autofillCredential: () => Promise<AutofillResult>
+  getCredentialStatus: (host: string) => Promise<CredentialStatus>
+  clearCredential: (host: string) => Promise<CredentialStatus>
+
+  syncLms: (options?: { force?: boolean }) => Promise<LmsSyncResult>
+  getCourses: () => Promise<LmsCourse[]>
+  getProfile: () => Promise<UserProfile>
+  getTaskDetail: (id: string) => Promise<TaskDetail>
+
+  getEhallFormSchema: (serviceId: string, applyUrl: string) => Promise<EhallFormSchema>
+  submitEhallForm: (payload: EhallSubmitPayload) => Promise<EhallSubmitResult>
+  listPortalSubmissions: () => Promise<PortalSubmission[]>
+
+  listTasks: () => Promise<AssignmentTask[]>
+  approveTask: (id: string) => Promise<AssignmentTask | null>
+  skipTask: (id: string) => Promise<AssignmentTask | null>
+
+  listNotifications: () => Promise<NotificationItem[]>
+  markNotificationRead: (id: string) => Promise<NotificationItem[]>
+  markAllNotificationsRead: () => Promise<NotificationItem[]>
+  listMessages: () => Promise<MessageItem[]>
+  getBridgeHealth: () => Promise<BridgeHealth>
+  listMessageThreads: (platform?: ChatPlatform, query?: string) => Promise<MessageThreadView[]>
+  getMessageHistory: (threadId: string, limit?: number, before?: string) => Promise<MessageHistory | null>
+  markMessageThreadRead: (threadId: string) => Promise<MessageThreadView | null>
+  markAllMessageThreadsRead: (platform?: ChatPlatform) => Promise<MessageThreadView[]>
+  setMessageThreadFlags: (threadId: string, flags: { pinned?: boolean; muted?: boolean }) => Promise<MessageThreadView | null>
+  sendMessage: (threadId: string, text: string) => Promise<ChatMessage>
+  syncMessages: () => Promise<MessageSyncResult>
+  getBridgeStatuses: () => Promise<BridgeStatus[]>
+  searchMessages: (query: string, options?: { platform?: ChatPlatform; threadId?: string; limit?: number }) => Promise<MessageSearchHit[]>
+
+  getTimetable: () => Promise<TimetableSnapshot>
+  syncTimetable: () => Promise<TimetableSnapshot>
+
+  getCampusStatus: () => Promise<CampusStatus>
+  probeCampus: () => Promise<CampusStatus>
+  reconnectCampus: () => Promise<CampusStatus>
+
+  getSettings: () => Promise<AppSettings>
+  updateSettings: (patch: Partial<AppSettings>) => Promise<AppSettings>
+
+  captchaStatus: () => Promise<{ available: boolean; message: string; backends: string[] }>
+  solveCaptcha: (imageBase64: string) => Promise<CaptchaResult>
+
+  getLlbotStatus: () => Promise<LlbotStatus>
+  startLlbot: () => Promise<LlbotStatus>
+  stopLlbot: () => Promise<LlbotStatus>
+  openLlbotWebui: () => Promise<string>
+  getHardwareInfo: () => Promise<HardwareInfo>
+  getPerformanceStats: () => Promise<WorkerStats>
+}

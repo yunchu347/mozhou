@@ -1,0 +1,32 @@
+# 依赖与构建产物
+node_modules/
+out/
+release/
+dist/
+tmp/
+*.log
+
+# 本地环境与侧车（体积大、含本机 venv / 可执行文件）
+sidecars/**/.venv/
+sidecars/**/build/
+sidecars/**/__pycache__/
+sidecars/**/*.exe
+sidecars/captcha/tmp-*.png
+
+# 本机数据与备份，绝不入库
+*.db
+*.db-wal
+*.db-shm
+backups/
+.rsrs-*
+.rsrs-bak-*
+.backup-*
+.tmp-*
+*.tmp
+
+# 编辑器与系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

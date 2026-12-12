@@ -1,0 +1,398 @@
+import type { AppSettings, CredentialInput } from '../../shared/types'
+import type { EhallSubmitFile, EhallSubmitPayload } from '../../shared/formTypes'
+import type { ChatPlatform } from '../../shared/messaging'
+import { MozhouError } from '../services/errors'
+
+export function noInput(_value: unknown): undefined {
+  return undefined
+}
+
+export function asString(value: unknown, field: string, options: { min?: number; max?: number } = {}): string {
+  if (typeof value !== 'string') throw new MozhouError('VALIDATION_FAILED', `${field} 必须是字符串`)
+  const text = value.trim()
+  if (options.min !== undefined && text.length < options.min) {
+    throw new MozhouError('VALIDATION_FAILED', `${field} 不能为空`)
+  }
+  if (options.max !== undefined && text.length > options.max) {
+    throw new MozhouError('VALIDATION_FAILED', `${field} 过长`)
+  }
+  return text
+}
+
+export function asHost(value: unknown): string {
+  const host = asString(value, 'host', { max: 64 })
+  if (!/^[a-z0-9-]{1,64}$/i.test(host)) throw new MozhouError('VALIDATION_FAILED', '凭据域不合法')
+  return host
+}
+
+export function asId(value: unknown, field = 'id'): string {
+  return asString(value, field, { min: 1, max: 160 })
+}
+
+export function asBase64Image(value: unknown): string {
+  const text = asString(value, '验证码图片', { min: 20, max: 4_000_000 })
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(text)) {
+    throw new MozhouError('VALIDATION_FAILED', '验证码图片格式不正确')
+  }
+  return text
+}
+
+export function validateCredentialInput(value: unknown): CredentialInput {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '凭据参数不合法')
+  const input = value as Record<string, unknown>
+  const password = asString(input.password, '密码', { min: 1, max: 512 })
+  return {
+    host: asHost(input.host),
+    username: asString(input.username, '账号', { max: 160 }),
+    password
+  }
+}
+
+const SETTING_KEYS = new Set<keyof AppSettings>([
+  'theme', 'accent', 'autoLogin', 'autoDetect', 'detectIntervalSec', 'processingDelaySec',
+  'notifyToast', 'confirmBeforeSubmit', 'qqBridgeMode', 'qqBridgeUrl', 'qqLocalIndexPath',
+  'wechatBridgeEnabled', 'wechatOutputDir', 'futureBridgeDir', 'messageSyncIntervalSec',
+  'messageRetentionDays', 'cnkiEntry', 'campusCarrier', 'reduction', 'onboardingDone',
+  'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate',
+  'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
+  'messageWorkerThreads', 'messageIncrementalSync', 'captchaBackend'
+])
+
+export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new MozhouError('VALIDATION_FAILED', '设置参数不合法')
+  }
+  const input = value as Record<string, unknown>
+  const patch: Partial<AppSettings> = {}
+  for (const [rawKey, rawValue] of Object.entries(input)) {
+    if (!SETTING_KEYS.has(rawKey as keyof AppSettings)) {
+      throw new MozhouError('VALIDATION_FAILED', `未知设置项：${rawKey}`)
+    }
+    switch (rawKey) {
+      case 'theme':
+        if (rawValue !== 'dark' && rawValue !== 'light') throw new MozhouError('VALIDATION_FAILED', '主题参数不合法')
+        patch.theme = rawValue
+        break
+      case 'accent':
+        if (rawValue !== 'jade' && rawValue !== 'crimson') throw new MozhouError('VALIDATION_FAILED', '强调色不合法')
+        patch.accent = rawValue
+        break
+      case 'campusCarrier':
+        if (!['telecom', 'unicom', 'mobile'].includes(String(rawValue))) {
+          throw new MozhouError('VALIDATION_FAILED', '运营商参数不合法')
+        }
+        patch.campusCarrier = rawValue as AppSettings['campusCarrier']
+        break
+      case 'qqBridgeMode':
+        if (!['auto', 'local-index', 'onebot'].includes(String(rawValue))) {
+          throw new MozhouError('VALIDATION_FAILED', 'QQ 桥接模式不合法')
+        }
+        patch.qqBridgeMode = rawValue as AppSettings['qqBridgeMode']
+        break
+      case 'detectIntervalSec': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 30 || number > 3600) {
+          throw new MozhouError('VALIDATION_FAILED', '检测间隔必须在 30 到 3600 秒之间')
+        }
+        patch.detectIntervalSec = Math.round(number)
+        break
+      }
+      case 'processingDelaySec': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 0 || number > 86400) {
+          throw new MozhouError('VALIDATION_FAILED', '处理延迟不合法')
+        }
+        patch.processingDelaySec = Math.round(number)
+        break
+      }
+      case 'messageSyncIntervalSec': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 10 || number > 3600) {
+          throw new MozhouError('VALIDATION_FAILED', '消息同步间隔必须在 10 到 3600 秒之间')
+        }
+        patch.messageSyncIntervalSec = Math.round(number)
+        break
+      }
+      case 'messageRetentionDays': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 7 || number > 3650) {
+          throw new MozhouError('VALIDATION_FAILED', '消息保留天数必须在 7 到 3650 天之间')
+        }
+        patch.messageRetentionDays = Math.round(number)
+        break
+      }
+      case 'autoLogin':
+      case 'autoDetect':
+      case 'notifyToast':
+      case 'confirmBeforeSubmit':
+      case 'wechatBridgeEnabled':
+      case 'reduction':
+      case 'onboardingDone':
+      case 'launchAtLogin':
+      case 'startMinimized':
+      case 'closeToTray':
+        if (typeof rawValue !== 'boolean') throw new MozhouError('VALIDATION_FAILED', `${rawKey} 必须是布尔值`)
+        patch[rawKey] = rawValue
+        break
+      case 'semesterStartDate': {
+        const text = asString(rawValue, '开学日期', { max: 10 })
+        if (text && !/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+          throw new MozhouError('VALIDATION_FAILED', '开学日期格式应为 YYYY-MM-DD')
+        }
+        if (text && Number.isNaN(Date.parse(`${text}T00:00:00`))) {
+          throw new MozhouError('VALIDATION_FAILED', '开学日期不合法')
+        }
+        patch.semesterStartDate = text
+        break
+      }
+      case 'llbotAutoStart':
+      case 'llbotKeepRunningOnExit':
+      case 'messageIncrementalSync':
+        if (typeof rawValue !== 'boolean') throw new MozhouError('VALIDATION_FAILED', `${rawKey} 必须是布尔值`)
+        patch[rawKey] = rawValue
+        break
+      case 'messageWorkerThreads': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 0 || number > 32) {
+          throw new MozhouError('VALIDATION_FAILED', '消息线程数必须在 0 到 32 之间')
+        }
+        patch.messageWorkerThreads = Math.round(number)
+        break
+      }
+      case 'captchaBackend':
+        if (!['auto', 'cpu', 'cuda', 'openvino'].includes(String(rawValue))) {
+          throw new MozhouError('VALIDATION_FAILED', '验证码后端不合法')
+        }
+        patch.captchaBackend = rawValue as AppSettings['captchaBackend']
+        break
+      case 'llbotExecutablePath':
+        patch.llbotExecutablePath = asString(rawValue, 'LLBot 路径', { max: 1000 })
+        break
+      case 'llbotWebUiUrl':
+        patch.llbotWebUiUrl = asString(rawValue, 'LLBot WebUI 地址', { max: 500 })
+        break
+      case 'qqBridgeUrl':
+        patch.qqBridgeUrl = asString(rawValue, 'QQ 桥接地址', { max: 500 })
+        break
+      case 'qqLocalIndexPath':
+        patch.qqLocalIndexPath = asString(rawValue, 'QQ 本地索引路径', { max: 1000 })
+        break
+      case 'wechatOutputDir':
+        patch.wechatOutputDir = asString(rawValue, '微信桥接目录', { max: 1000 })
+        break
+      case 'futureBridgeDir':
+        patch.futureBridgeDir = asString(rawValue, '通用桥接目录', { max: 1000 })
+        break
+      case 'cnkiEntry':
+        patch.cnkiEntry = asString(rawValue, '知网入口', { max: 500 })
+        break
+      default:
+        break
+    }
+  }
+  return patch
+}
+
+export interface ThreadsQuery {
+  platform?: ChatPlatform
+  query?: string
+}
+
+function optionalPlatform(value: unknown): ChatPlatform | undefined {
+  if (value === undefined || value === null || value === '') return undefined
+  const platform = String(value)
+  if (!['qq', 'wechat', 'feishu', 'dingtalk', 'telegram', 'email', 'webhook'].includes(platform)) {
+    throw new MozhouError('VALIDATION_FAILED', '消息平台不合法')
+  }
+  return platform as ChatPlatform
+}
+
+export function validateThreadsQuery(value: unknown): ThreadsQuery {
+  if (value === undefined || value === null) return {}
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '会话查询参数不合法')
+  const input = value as Record<string, unknown>
+  return {
+    platform: optionalPlatform(input.platform),
+    query: input.query === undefined ? '' : asString(input.query, '搜索关键词', { max: 100 })
+  }
+}
+
+export interface HistoryQuery {
+  threadId: string
+  limit?: number
+  before?: string
+}
+
+export function validateHistoryQuery(value: unknown): HistoryQuery {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '消息查询参数不合法')
+  const input = value as Record<string, unknown>
+  const threadId = asString(input.threadId, '会话 ID', { min: 1, max: 200 })
+  let limit: number | undefined
+  if (input.limit !== undefined && input.limit !== null) {
+    const number = Number(input.limit)
+    if (!Number.isFinite(number) || number < 20 || number > 300) {
+      throw new MozhouError('VALIDATION_FAILED', '消息条数必须在 20 到 300 之间')
+    }
+    limit = Math.round(number)
+  }
+  const before = input.before === undefined ? undefined : asString(input.before, '时间游标', { max: 64 })
+  return { threadId, limit, before }
+}
+
+export interface SearchQuery {
+  query: string
+  platform?: ChatPlatform
+  threadId?: string
+  limit?: number
+}
+
+export function validateSearchQuery(value: unknown): SearchQuery {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '搜索参数不合法')
+  const input = value as Record<string, unknown>
+  const query = asString(input.query, '搜索关键词', { min: 1, max: 100 })
+  let limit: number | undefined
+  if (input.limit !== undefined && input.limit !== null) {
+    const number = Number(input.limit)
+    if (!Number.isFinite(number) || number < 1 || number > 100) {
+      throw new MozhouError('VALIDATION_FAILED', '搜索结果数量必须在 1 到 100 之间')
+    }
+    limit = Math.round(number)
+  }
+  return {
+    query,
+    platform: optionalPlatform(input.platform),
+    threadId: input.threadId === undefined ? undefined : asString(input.threadId, '会话 ID', { max: 200 }),
+    limit
+  }
+}
+
+export function validateThreadId(value: unknown): string {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '会话参数不合法')
+  return asString((value as Record<string, unknown>).threadId, '会话 ID', { min: 1, max: 200 })
+}
+
+export interface ThreadFlagsInput {
+  threadId: string
+  flags: { pinned?: boolean; muted?: boolean }
+}
+
+export function validateThreadFlags(value: unknown): ThreadFlagsInput {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '会话参数不合法')
+  const input = value as Record<string, unknown>
+  const threadId = asString(input.threadId, '会话 ID', { min: 1, max: 200 })
+  if (!input.flags || typeof input.flags !== 'object' || Array.isArray(input.flags)) {
+    throw new MozhouError('VALIDATION_FAILED', '会话标记不合法')
+  }
+  const raw = input.flags as Record<string, unknown>
+  const flags: { pinned?: boolean; muted?: boolean } = {}
+  if (raw.pinned !== undefined) {
+    if (typeof raw.pinned !== 'boolean') throw new MozhouError('VALIDATION_FAILED', '置顶参数不合法')
+    flags.pinned = raw.pinned
+  }
+  if (raw.muted !== undefined) {
+    if (typeof raw.muted !== 'boolean') throw new MozhouError('VALIDATION_FAILED', '免打扰参数不合法')
+    flags.muted = raw.muted
+  }
+  if (flags.pinned === undefined && flags.muted === undefined) {
+    throw new MozhouError('VALIDATION_FAILED', '至少选择一个会话标记')
+  }
+  return { threadId, flags }
+}
+
+export interface SendMessageInput {
+  threadId: string
+  text: string
+}
+
+export function validateSendMessage(value: unknown): SendMessageInput {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '消息参数不合法')
+  const input = value as Record<string, unknown>
+  return {
+    threadId: asString(input.threadId, '会话 ID', { min: 1, max: 200 }),
+    text: asString(input.text, '消息内容', { min: 1, max: 2000 })
+  }
+}
+
+export function validatePlatformOnly(value: unknown): ChatPlatform | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '平台参数不合法')
+  return optionalPlatform((value as Record<string, unknown>).platform)
+}
+
+export function validateEhallFormRequest(value: unknown): { serviceId: string; applyUrl: string } {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '表单参数不合法')
+  const input = value as Record<string, unknown>
+  const serviceId = asString(input.serviceId, '服务 ID', { min: 1, max: 160 })
+  const applyUrl = asString(input.applyUrl, '表单地址', { min: 1, max: 1200 })
+  let parsed: URL
+  try {
+    parsed = new URL(applyUrl)
+  } catch {
+    throw new MozhouError('VALIDATION_FAILED', '表单地址格式不正确')
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'ehall.ahmu.edu.cn') {
+    throw new MozhouError('VALIDATION_FAILED', '表单地址不在学校办事大厅域名内')
+  }
+  return { serviceId, applyUrl }
+}
+
+function validateSubmitFile(value: unknown, index: number): EhallSubmitFile {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', `附件 ${index + 1} 不合法`)
+  const file = value as Record<string, unknown>
+  const name = asString(file.name, '附件名称', { min: 1, max: 255 })
+  const mime = asString(file.mime, '附件类型', { max: 160 })
+  const base64 = asString(file.base64, '附件内容', { min: 1, max: 28_000_000 })
+  if (!/^[A-Za-z0-9+/=\r\n]+$/.test(base64)) {
+    throw new MozhouError('VALIDATION_FAILED', `附件 ${name} 内容格式不正确`)
+  }
+  return { name, mime, base64 }
+}
+
+export function validateEhallSubmitPayload(value: unknown): EhallSubmitPayload {
+  if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '提交参数不合法')
+  const input = value as Record<string, unknown>
+  const serviceId = asString(input.serviceId, '服务 ID', { min: 1, max: 160 })
+  const serviceTitle = asString(input.serviceTitle, '服务名称', { min: 1, max: 300 })
+  const formUrl = asString(input.formUrl, '表单地址', { min: 1, max: 1200 })
+  let parsed: URL
+  try {
+    parsed = new URL(formUrl)
+  } catch {
+    throw new MozhouError('VALIDATION_FAILED', '表单地址格式不正确')
+  }
+  if (parsed.protocol !== 'https:' || parsed.hostname !== 'ehall.ahmu.edu.cn') {
+    throw new MozhouError('VALIDATION_FAILED', '表单地址不在学校办事大厅域名内')
+  }
+  if (!input.values || typeof input.values !== 'object' || Array.isArray(input.values)) {
+    throw new MozhouError('VALIDATION_FAILED', '表单值不合法')
+  }
+  const rawValues = input.values as Record<string, unknown>
+  const values: Record<string, string | string[]> = {}
+  const valueKeys = Object.keys(rawValues)
+  if (valueKeys.length > 200) throw new MozhouError('VALIDATION_FAILED', '表单字段过多')
+  for (const key of valueKeys) {
+    if (!/^[A-Za-z0-9_\-.]{1,160}$/.test(key)) throw new MozhouError('VALIDATION_FAILED', '表单字段名不合法')
+    const raw = rawValues[key]
+    if (typeof raw === 'string') {
+      if (raw.length > 20_000) throw new MozhouError('VALIDATION_FAILED', `${key} 内容过长`)
+      values[key] = raw
+    } else if (Array.isArray(raw) && raw.every((item) => typeof item === 'string')) {
+      if (raw.length > 100) throw new MozhouError('VALIDATION_FAILED', `${key} 选项过多`)
+      values[key] = raw as string[]
+    } else {
+      throw new MozhouError('VALIDATION_FAILED', `${key} 的值不合法`)
+    }
+  }
+  if (!input.files || typeof input.files !== 'object' || Array.isArray(input.files)) {
+    throw new MozhouError('VALIDATION_FAILED', '附件参数不合法')
+  }
+  const rawFiles = input.files as Record<string, unknown>
+  const files: Record<string, EhallSubmitFile[]> = {}
+  for (const [key, raw] of Object.entries(rawFiles)) {
+    if (!/^[A-Za-z0-9_\-.]{1,160}$/.test(key)) throw new MozhouError('VALIDATION_FAILED', '附件字段名不合法')
+    if (!Array.isArray(raw)) throw new MozhouError('VALIDATION_FAILED', `${key} 附件列表不合法`)
+    if (raw.length > 10) throw new MozhouError('VALIDATION_FAILED', `${key} 附件数量过多`)
+    files[key] = raw.map((item, index) => validateSubmitFile(item, index))
+  }
+  return { serviceId, serviceTitle, formUrl, values, files }
+}

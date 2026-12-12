@@ -1,0 +1,190 @@
+import { net } from 'electron'
+import { existsSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { spawn } from 'node:child_process'
+import type { CampusStatus } from '../../shared/types'
+import { CredentialVault } from './credentials'
+import { Store } from './database'
+
+type Runner = { command: string; prefix: string[]; cwd: string }
+type CampusScriptResult = {
+  ok?: boolean
+  online?: boolean
+  account?: string
+  name?: string
+  ip?: string
+  message?: string
+}
+
+function roots(): string[] {
+  return [
+    join(process.resourcesPath, 'sidecars', 'campus'),
+    join(process.cwd(), 'sidecars', 'campus'),
+    join(process.cwd(), '03-Projects', 'Mozhou', 'sidecars', 'campus')
+  ]
+}
+
+function pythonCandidates(): string[] {
+  return [
+    process.env.MOZHOU_PYTHON ?? '',
+    'C:\\AI\\python312\\python.exe',
+    join(process.cwd(), '.venv', 'Scripts', 'python.exe')
+  ].filter(Boolean)
+}
+
+export class CampusService {
+  private last: CampusStatus = {
+    online: false,
+    configured: false,
+    carrier: 'telecom',
+    message: '尚未检查校园网状态',
+    consecutiveFailures: 0
+  }
+  private lastProbeAt = 0
+
+  constructor(private readonly vault: CredentialVault, private readonly store: Store) {}
+
+  status(): CampusStatus {
+    const credential = this.vault.status('campus')
+    return {
+      ...this.last,
+      configured: credential.saved,
+      message: !credential.saved && !this.last.online ? '请先在设置中保存校园网账号' : this.last.message
+    }
+  }
+
+  async probe(force = false): Promise<CampusStatus> {
+    if (!force && Date.now() - this.lastProbeAt < 5_000) return this.status()
+    // Cheap OS check first: the 5-second SessionKeeper loop must not spawn a
+    // sidecar process five times a minute when the machine is simply offline.
+    if (!force && !net.isOnline()) {
+      this.last = {
+        ...this.last,
+        online: false,
+        configured: this.vault.status('campus').saved,
+        message: '本机当前离线',
+        lastCheck: new Date().toISOString()
+      }
+      this.lastProbeAt = Date.now()
+      return this.status()
+    }
+    if (!force && Date.now() - this.lastProbeAt < 30_000) return this.status()
+    this.lastProbeAt = Date.now()
+    const runner = this.runner()
+    if (!runner) {
+      this.last = {
+        ...this.last,
+        online: net.isOnline(),
+        configured: this.vault.status('campus').saved,
+        message: '校园网登录 sidecar 未安装，仅检测到本机联网',
+        consecutiveFailures: this.last.consecutiveFailures + 1,
+        lastError: 'sidecar 未安装',
+        lastCheck: new Date().toISOString()
+      }
+      return this.status()
+    }
+    const result = await this.run(runner, ['status'], 8_000)
+    const credential = this.vault.status('campus')
+    const online = Boolean(result?.ok && result?.online)
+    this.last = {
+      online,
+      configured: credential.saved,
+      carrier: this.store.getSettings().campusCarrier,
+      account: result?.account || credential.username || undefined,
+      ip: result?.ip || undefined,
+      latencyMs: undefined,
+      message: result?.message || (online ? '校园网在线' : '校园网未登录'),
+      consecutiveFailures: online ? 0 : this.last.consecutiveFailures + 1,
+      lastError: result?.ok === false ? result.message : undefined,
+      lastCheck: new Date().toISOString()
+    }
+    this.store.audit('campus.status', 'campus', this.last.message)
+    return this.status()
+  }
+
+  async refresh(): Promise<CampusStatus> {
+    return this.probe(true)
+  }
+
+  async reconnect(): Promise<CampusStatus> {
+    const credential = this.vault.get('campus')
+    if (!credential) {
+      this.last = { ...this.status(), message: '没有保存校园网账号，请先在设置中填写' }
+      return this.last
+    }
+    const runner = this.runner()
+    if (!runner) {
+      this.last = { ...this.status(), message: '校园网登录 sidecar 未安装' }
+      return this.last
+    }
+    const carrier = this.store.getSettings().campusCarrier
+    const result = await this.run(runner, ['login', credential.username, credential.password, carrier])
+    const online = Boolean(result?.ok && result?.online)
+    this.last = {
+      online,
+      configured: true,
+      carrier,
+      account: result?.account || credential.username,
+      ip: result?.ip || undefined,
+      latencyMs: undefined,
+      message: result?.ok
+        ? (online ? '校园网重连成功' : (result.message || '校园网状态已检查'))
+        : (result?.message || '校园网登录失败'),
+      consecutiveFailures: online ? 0 : this.last.consecutiveFailures + 1,
+      lastError: result?.ok === false ? result.message : undefined,
+      lastCheck: new Date().toISOString()
+    }
+    this.store.audit('campus.reconnect', 'campus', this.last.message)
+    return this.last
+  }
+
+  private runner(): Runner | null {
+    for (const root of roots()) {
+      const exe = join(root, 'campus_login.exe')
+      if (existsSync(exe)) return { command: exe, prefix: [], cwd: root }
+    }
+    for (const root of roots()) {
+      const script = join(root, 'campus_login.py')
+      if (!existsSync(script)) continue
+      const python = pythonCandidates().find((path) => existsSync(path))
+      if (python) return { command: python, prefix: [script], cwd: dirname(script) }
+    }
+    return null
+  }
+
+  private run(runner: Runner, args: string[], timeoutMs = 30_000): Promise<CampusScriptResult | null> {
+    return new Promise((resolve) => {
+      const child = spawn(runner.command, [...runner.prefix, ...args], {
+        cwd: runner.cwd,
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe']
+      })
+      let stdout = ''
+      let stderr = ''
+      const timer = setTimeout(() => {
+        child.kill()
+        resolve({ ok: false, message: '校园网脚本执行超时' })
+      }, timeoutMs)
+      child.stdout.setEncoding('utf8')
+      child.stderr.setEncoding('utf8')
+      child.stdout.on('data', (chunk: string) => { stdout += chunk })
+      child.stderr.on('data', (chunk: string) => { stderr += chunk })
+      child.on('close', (code) => {
+        clearTimeout(timer)
+        try {
+          const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() || ''
+          resolve(JSON.parse(line) as CampusScriptResult)
+        } catch {
+          resolve({
+            ok: false,
+            message: code === 0 ? '校园网脚本返回格式异常' : (stderr.trim() || `校园网脚本退出码 ${code}`)
+          })
+        }
+      })
+      child.on('error', (error) => {
+        clearTimeout(timer)
+        resolve({ ok: false, message: `校园网脚本启动失败：${error.message}` })
+      })
+    })
+  }
+}

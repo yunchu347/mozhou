@@ -1,0 +1,627 @@
+import { app, BrowserWindow, ipcMain, screen, session, shell, type Session, type WebContents } from 'electron'
+import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { join, resolve, sep } from 'node:path'
+import { IPC } from '../shared/contracts'
+import type { AutofillResult, RuntimeInfo, WindowState } from '../shared/contracts'
+import type { AppSettings } from '../shared/types'
+import { fillLoginScript, hasLoginFormScript } from '../shared/loginScripts'
+import { registerHandler } from './ipc/register'
+import {
+  isAllowedCredentialUrl,
+  isAllowedDownloadName,
+  isAllowedDownloadSource,
+  isAllowedWebviewUrl,
+  isBlockedOpenExtension,
+  isOversizedDownload,
+  isSafeExternalUrl,
+  sanitizeDownloadName
+} from './security'
+import {
+  asBase64Image,
+  asHost,
+  asId,
+  asString,
+  noInput,
+  validateCredentialInput,
+  validateEhallFormRequest,
+  validateEhallSubmitPayload,
+  validateHistoryQuery,
+  validatePlatformOnly,
+  validateSearchQuery,
+  validateSendMessage,
+  validateSettingsPatch,
+  validateThreadFlags,
+  validateThreadId,
+  validateThreadsQuery
+} from './ipc/validators'
+import { Store } from './services/database'
+import { CredentialVault } from './services/credentials'
+import { Notifier } from './services/notifier'
+import { CaptchaService } from './services/captcha'
+import { LmsService } from './services/lms'
+import { CampusService } from './services/campus'
+import { TaskEngine } from './services/taskEngine'
+import { SessionKeeper } from './services/sessionKeeper'
+import { MessageService } from './services/messages'
+import { UpdateService } from './services/update'
+import { EhallFormService } from './services/ehallForm'
+import { JwglService } from './services/jwgl'
+import { TrayService } from './services/tray'
+import { HardwareService } from './services/hardware'
+import { LlbotSupervisor } from './services/llbot'
+import { BackupService } from './services/backup'
+import { ensureLogsDir, getLogsPath, logError, logInfo, logWarn } from './services/logger'
+import { MozhouError } from './services/errors'
+
+declare const __MOZHOU_BUILD_DATE__: string
+
+HardwareService.applyGpuSwitches()
+
+// Isolated profile for local smoke tests; ignored in a packaged build so an
+// environment variable cannot redirect the encrypted vault to another folder.
+if (process.env.MOZHOU_USER_DATA && !app.isPackaged) {
+  app.setPath('userData', resolve(process.env.MOZHOU_USER_DATA))
+}
+
+const gotLock = app.requestSingleInstanceLock()
+
+let mainWindow: BrowserWindow | null = null
+let store: Store
+let vault: CredentialVault
+let notifier: Notifier
+let captcha: CaptchaService
+let lms: LmsService
+let campus: CampusService
+let taskEngine: TaskEngine
+let sessionKeeper: SessionKeeper
+let messages: MessageService
+let updates: UpdateService
+let ehallForm: EhallFormService
+let jwgl: JwglService
+let trayService: TrayService
+let hardware: HardwareService
+let llbot: LlbotSupervisor
+let backups: BackupService
+let isQuitting = false
+let activeWebContents: WebContents | null = null
+
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    showMainWindow()
+  })
+}
+
+function buildUserProfile() {
+  return lms.getProfile()
+}
+
+async function bootstrap() {
+  const profile = buildUserProfile()
+  return {
+    version: app.getVersion(),
+    user: profile,
+    profile,
+    credential: vault.status('ahmu'),
+    courses: lms.getCourses(),
+    tasks: store.listTasks(),
+    notifications: store.listNotifications(),
+    messages: store.listMessages(),
+    campus: campus.status(),
+    settings: store.getSettings()
+  }
+}
+
+function runtimeInfo(): RuntimeInfo {
+  return {
+    version: app.getVersion(),
+    buildDate: typeof __MOZHOU_BUILD_DATE__ === 'string' ? __MOZHOU_BUILD_DATE__ : new Date().toISOString(),
+    platform: process.platform,
+    userDataPath: app.getPath('userData'),
+    logsPath: getLogsPath(),
+    execPath: process.execPath,
+    sidecars: {
+      captcha: captcha.status().available,
+      campus: existsSync(join(process.resourcesPath, 'sidecars', 'campus', 'campus_login.exe')) ||
+        existsSync(join(process.cwd(), 'sidecars', 'campus', 'campus_login.exe'))
+    }
+  }
+}
+
+function lmsTaskUrl(task: { courseId: number; activityId: number }): string {
+  return `https://lms.ahmu.edu.cn/course/${task.courseId}/activity/${task.activityId}`
+}
+
+function saveWindowState(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return
+  const bounds = mainWindow.getBounds()
+  const state: WindowState = {
+    x: bounds.x,
+    y: bounds.y,
+    width: bounds.width,
+    height: bounds.height,
+    maximized: mainWindow.isMaximized()
+  }
+  store.saveWindowState(state)
+}
+
+function applyLoginItemSettings(settings: AppSettings): void {
+  if (!app.isPackaged) return
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: settings.launchAtLogin,
+      path: process.execPath,
+      args: ['--hidden']
+    })
+  } catch (error) {
+    logWarn('app', '设置开机启动失败', error)
+  }
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function uniqueDownloadPath(dir: string, name: string): string {
+  const dot = name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  let candidate = join(dir, name)
+  let index = 1
+  while (existsSync(candidate)) {
+    candidate = join(dir, `${stem}-${index}${ext}`)
+    index += 1
+    if (index > 200) break
+  }
+  return candidate
+}
+
+function configureSessionSecurity(): void {
+  const harden = (ses: Session, options: { allowClipboard: boolean; restrictDownloadSource: boolean }): void => {
+    ses.setPermissionRequestHandler((_contents, permission, callback) => {
+      callback(options.allowClipboard && permission === 'clipboard-read')
+    })
+    ses.setPermissionCheckHandler((_contents, permission) => options.allowClipboard && permission === 'clipboard-read')
+    ses.on('will-download', (event, item) => {
+      const name = sanitizeDownloadName(item.getFilename())
+      if (!isAllowedDownloadName(name)) {
+        event.preventDefault()
+        logWarn('security', '已拦截不允许的下载文件', { name })
+        return
+      }
+      if (options.restrictDownloadSource && !isAllowedDownloadSource(item.getURL())) {
+        event.preventDefault()
+        logWarn('security', '已拦截非学校域名的下载', { name, url: item.getURL() })
+        return
+      }
+      if (isOversizedDownload(item.getTotalBytes())) {
+        event.preventDefault()
+        logWarn('security', '已拦截超大下载', { name, bytes: item.getTotalBytes() })
+        return
+      }
+      const dir = join(app.getPath('downloads'), 'Mozhou')
+      mkdirSync(dir, { recursive: true })
+      item.setSavePath(uniqueDownloadPath(dir, name))
+    })
+  }
+  // The default session carries the app's own renderer (clipboard read is used
+  // by the command palette). The webview partition only hosts school pages, so
+  // it gets no privileged permissions and only school-domain downloads.
+  harden(session.defaultSession, { allowClipboard: true, restrictDownloadSource: false })
+  harden(session.fromPartition('persist:mozhou'), { allowClipboard: false, restrictDownloadSource: true })
+}
+
+function createWindow(): void {
+  const saved = store.getWindowState()
+  const settings = store.getSettings()
+  const display = screen.getPrimaryDisplay().workArea
+  const width = Math.min(Math.max(saved.width, 1080), display.width)
+  const height = Math.min(Math.max(saved.height, 700), display.height)
+  const x = saved.x === undefined ? undefined : Math.min(Math.max(saved.x, display.x), display.x + display.width - width)
+  const y = saved.y === undefined ? undefined : Math.min(Math.max(saved.y, display.y), display.y + display.height - height)
+
+  mainWindow = new BrowserWindow({
+    width,
+    height,
+    x,
+    y,
+    minWidth: 1080,
+    minHeight: 700,
+    show: false,
+    frame: false,
+    icon: join(__dirname, '../../resources/icon.ico'),
+    backgroundColor: '#0E100F',
+    backgroundMaterial: 'mica',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: false,
+    trafficLightPosition: { x: 16, y: 14 },
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webviewTag: true
+    }
+  })
+
+  if (saved.maximized) mainWindow.maximize()
+  const startHidden = process.argv.includes('--hidden') || settings.startMinimized
+  mainWindow.once('ready-to-show', () => {
+    if (!startHidden) mainWindow?.show()
+  })
+
+  mainWindow.webContents.on('will-attach-webview', (event, webPreferences, params) => {
+    if (!isAllowedWebviewUrl(params.src)) {
+      event.preventDefault()
+      return
+    }
+    delete webPreferences.preload
+    webPreferences.nodeIntegration = false
+    webPreferences.contextIsolation = true
+    webPreferences.sandbox = true
+  })
+
+  mainWindow.webContents.on('did-attach-webview', (_event, contents) => {
+    activeWebContents = contents
+    const blockUntrustedNavigation = (event: Electron.Event, url: string): void => {
+      if (isAllowedWebviewUrl(url)) return
+      event.preventDefault()
+      logWarn('security', '已拦截 WebView 越权跳转', { url })
+    }
+    contents.on('will-navigate', blockUntrustedNavigation)
+    contents.on('will-redirect', blockUntrustedNavigation)
+    contents.setWindowOpenHandler(({ url }) => {
+      if (isAllowedWebviewUrl(url)) void contents.loadURL(url)
+      else logWarn('security', '已拦截 WebView 弹窗', { url })
+      return { action: 'deny' }
+    })
+    contents.on('destroyed', () => {
+      if (activeWebContents === contents) activeWebContents = null
+    })
+  })
+
+  mainWindow.on('close', (event) => {
+    saveWindowState()
+    if (!isQuitting && trayService?.shouldCloseToTray()) {
+      event.preventDefault()
+      mainWindow?.hide()
+    }
+  })
+
+  const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+  if (rendererUrl) {
+    void mainWindow.loadURL(rendererUrl)
+  } else {
+    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeExternalUrl(url)) void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
+  })
+}
+
+function assertAllowedPath(target: string): string {
+  const normalized = resolve(target)
+  if (isBlockedOpenExtension(normalized)) {
+    throw new MozhouError('VALIDATION_FAILED', '出于安全考虑，不能从应用内直接打开可执行文件', target)
+  }
+  const roots = [
+    resolve(app.getPath('userData')),
+    resolve(getLogsPath()),
+    resolve(process.resourcesPath),
+    resolve(app.getAppPath())
+  ]
+  const allowed = roots.some((root) => normalized === root || normalized.startsWith(`${root}${sep}`))
+  if (!allowed) throw new MozhouError('VALIDATION_FAILED', '路径不在应用允许的目录内', target)
+  return normalized
+}
+
+function registerIpc(): void {
+  registerHandler(IPC.appBootstrap, noInput, () => bootstrap(), { timeoutMs: 8_000 })
+  registerHandler(IPC.appRuntime, noInput, () => runtimeInfo())
+  registerHandler(IPC.appMinimize, noInput, () => mainWindow?.minimize())
+  registerHandler(IPC.appMaximize, noInput, () => {
+    if (!mainWindow) return false
+    if (mainWindow.isMaximized()) mainWindow.unmaximize()
+    else mainWindow.maximize()
+    return mainWindow.isMaximized()
+  })
+  registerHandler(IPC.appClose, noInput, () => mainWindow?.close())
+  registerHandler(IPC.appIsMaximized, noInput, () => mainWindow?.isMaximized() ?? false)
+  registerHandler(IPC.appOpenPath, (raw) => asString(raw, '路径', { min: 1, max: 1024 }), (path) => shell.openPath(assertAllowedPath(path)))
+  registerHandler(IPC.appOpenLogs, noInput, async () => {
+    ensureLogsDir()
+    const error = await shell.openPath(getLogsPath())
+    if (error) throw new MozhouError('INTERNAL_ERROR', error)
+    return getLogsPath()
+  })
+  registerHandler(IPC.appCheckUpdate, noInput, () => updates.check(), { timeoutMs: 8_000 })
+  registerHandler(IPC.backupList, noInput, () => backups.list())
+  registerHandler(IPC.backupCreate, noInput, () => {
+    const info = backups.create()
+    backups.prune()
+    return info
+  }, { timeoutMs: 60_000 })
+  registerHandler(IPC.backupRestore, (raw) => asString(raw, '备份路径', { min: 1, max: 2_000 }), async (path) => {
+    await backups.restore(path)
+    setTimeout(() => {
+      app.relaunch()
+      app.exit(0)
+    }, 400)
+    return true
+  }, { timeoutMs: 60_000 })
+  registerHandler(IPC.appDiagnostics, noInput, async () => {
+    const dataDir = join(app.getPath('userData'), 'data')
+    const db = join(dataDir, 'mozhou.db')
+    const wal = join(dataDir, 'mozhou.db-wal')
+    const logs = getLogsPath()
+    const logBytes = existsSync(logs)
+      ? readdirSync(logs).reduce((sum, name) => {
+          try {
+            return sum + statSync(join(logs, name)).size
+          } catch {
+            return sum
+          }
+        }, 0)
+      : 0
+    const memory = process.memoryUsage()
+    const llbotStatus = llbot.status()
+    const hardwareInfo = await hardware.detect()
+    // IPC uses structured clone, so strip anything non-cloneable (functions,
+    // class instances, undefined-valued keys) down to plain JSON.
+    const snapshot = JSON.parse(JSON.stringify({
+      version: app.getVersion(),
+      platform: process.platform,
+      arch: process.arch,
+      electron: process.versions.electron,
+      chrome: process.versions.chrome,
+      node: process.versions.node,
+      userDataPath: app.getPath('userData'),
+      databaseBytes: existsSync(db) ? statSync(db).size : 0,
+      walBytes: existsSync(wal) ? statSync(wal).size : 0,
+      logBytes,
+      uptimeSec: Math.round(process.uptime()),
+      memoryRss: memory.rss,
+      worker: messages.workerStats(),
+      llbot: llbotStatus,
+      hardware: hardwareInfo
+    }))
+    return snapshot
+  }, { timeoutMs: 15_000 })
+
+  registerHandler(IPC.credentialsStatus, asHost, (host) => vault.status(host))
+  registerHandler(IPC.credentialsAutofill, noInput, async (): Promise<AutofillResult> => {
+    const contents = activeWebContents
+    if (!contents || contents.isDestroyed()) return { filled: false, reason: '没有可填充的网页' }
+    const url = contents.getURL()
+    if (!isAllowedCredentialUrl(url)) {
+      logWarn('security', '已拒绝向非 AHMU 页面填充凭据', { url })
+      return { filled: false, reason: '当前页面不是学校登录页，已拒绝填充' }
+    }
+    const credential = vault.get('ahmu')
+    if (!credential) return { filled: false, reason: '尚未保存统一身份认证账号' }
+    try {
+      const hasForm = await contents.executeJavaScript(hasLoginFormScript(), true) as boolean
+      if (!hasForm) return { filled: false, reason: '当前页面没有登录表单' }
+      const filled = await contents.executeJavaScript(
+        fillLoginScript(credential.username, credential.password),
+        true
+      ) as boolean
+      return filled
+        ? { filled: true, reason: '已填充学校登录表单' }
+        : { filled: false, reason: '页面表单结构不匹配，未填充' }
+    } catch (error) {
+      return { filled: false, reason: error instanceof Error ? error.message : '填充登录表单失败' }
+    }
+  })
+  registerHandler(IPC.credentialsSet, validateCredentialInput, (input) => {
+    const status = vault.set(input.host, input.username, input.password)
+    store.audit('credentials.save', input.host, '凭据已写入 Windows 加密库')
+    return status
+  })
+  registerHandler(IPC.credentialsClear, asHost, (host) => {
+    const status = vault.clear(host)
+    store.audit('credentials.clear', host, '凭据已清除')
+    return status
+  })
+
+  registerHandler(IPC.lmsSync, (raw) => {
+    // A manual sync from the UI must bypass the 5-minute activity cache so a
+    // freshly submitted assignment is not reported as still pending.
+    const input = raw as { force?: unknown } | undefined
+    return { force: Boolean(input && typeof input === 'object' && input.force === true) }
+  }, async ({ force }) => {
+    const result = await lms.sync({ force })
+    if (result.authenticated) taskEngine.applySync(result)
+    return result
+  }, { timeoutMs: 60_000 })
+  registerHandler(IPC.lmsCourses, noInput, () => lms.getCourses())
+  registerHandler(IPC.lmsProfile, noInput, () => lms.getProfile())
+  registerHandler(IPC.lmsTaskDetail, asId, (id) => {
+    const task = store.listTasks().find((item) => item.id === id)
+    if (!task) throw new MozhouError('NOT_FOUND', '未找到该任务')
+    return { task, lmsUrl: lmsTaskUrl(task) }
+  })
+
+  registerHandler(
+    IPC.ehallFormSchema,
+    validateEhallFormRequest,
+    ({ serviceId, applyUrl }) => ehallForm.getSchema(serviceId, applyUrl),
+    { timeoutMs: 35_000 }
+  )
+  registerHandler(
+    IPC.ehallSubmit,
+    validateEhallSubmitPayload,
+    (payload) => ehallForm.submit(payload),
+    { timeoutMs: 55_000 }
+  )
+  registerHandler(IPC.ehallSubmissions, noInput, () => ehallForm.getSubmissions())
+
+  registerHandler(IPC.tasksList, noInput, () => store.listTasks())
+  registerHandler(IPC.tasksApprove, asId, (id) => taskEngine.approve(id))
+  registerHandler(IPC.tasksSkip, asId, (id) => taskEngine.skip(id))
+
+  registerHandler(IPC.notificationsList, noInput, () => store.listNotifications())
+  registerHandler(IPC.notificationsMarkRead, asId, (id) => {
+    store.markNotificationRead(id)
+    return store.listNotifications()
+  })
+  registerHandler(IPC.notificationsMarkAllRead, noInput, () => {
+    store.markAllNotificationsRead()
+    return store.listNotifications()
+  })
+  registerHandler(IPC.messagesList, noInput, () => store.listMessages())
+  registerHandler(IPC.messagesHealth, noInput, async () => {
+    const statuses = await messages.getStatuses()
+    const qq = statuses.find((status) => status.platform === 'qq')
+    return {
+      ok: Boolean(qq?.online),
+      url: store.getSettings().qqBridgeUrl,
+      message: qq?.message ?? 'QQ 桥接未配置',
+      checkedAt: new Date().toISOString()
+    }
+  }, { timeoutMs: 8_000 })
+  registerHandler(IPC.messagesThreads, validateThreadsQuery, ({ platform, query }) => messages.listThreads(platform, query))
+  registerHandler(IPC.messagesHistory, validateHistoryQuery, ({ threadId, limit, before }) =>
+    messages.getHistory(threadId, limit, before))
+  registerHandler(IPC.messagesMarkRead, validateThreadId, (threadId) => messages.markThreadRead(threadId))
+  registerHandler(IPC.messagesMarkAllRead, validatePlatformOnly, (platform) => messages.markAllRead(platform))
+  registerHandler(IPC.messagesSetThreadFlags, validateThreadFlags, ({ threadId, flags }) => messages.setThreadFlags(threadId, flags))
+  registerHandler(IPC.messagesSend, validateSendMessage, ({ threadId, text }) => messages.sendText(threadId, text), { timeoutMs: 20_000 })
+  registerHandler(IPC.messagesSync, noInput, () => messages.syncNow(), { timeoutMs: 60_000 })
+  registerHandler(IPC.messagesBridgeStatuses, noInput, () => messages.getStatuses(), { timeoutMs: 10_000 })
+  registerHandler(IPC.messagesSearch, validateSearchQuery, ({ query, ...options }) =>
+    store.searchChatMessages(query, options), { timeoutMs: 10_000 })
+
+  registerHandler(IPC.jwglTimetable, noInput, () => jwgl.getTimetable())
+  registerHandler(IPC.jwglSync, noInput, () => jwgl.sync(), { timeoutMs: 70_000 })
+
+  registerHandler(IPC.campusStatus, noInput, () => campus.status())
+  registerHandler(IPC.campusProbe, noInput, () => campus.probe(true), { timeoutMs: 15_000 })
+  registerHandler(IPC.campusReconnect, noInput, () => campus.reconnect(), { timeoutMs: 40_000 })
+
+  registerHandler(IPC.settingsGet, noInput, () => store.getSettings())
+  registerHandler(IPC.settingsUpdate, validateSettingsPatch, (patch) => {
+    const previous = store.getSettings()
+    const settings = store.updateSettings(patch)
+    trayService?.updateSettings(settings)
+    applyLoginItemSettings(settings)
+    // The captcha backend is pinned after the first probe; a settings change
+    // must clear that pin so the new choice actually takes effect.
+    if (patch.captchaBackend && patch.captchaBackend !== previous.captchaBackend) {
+      captcha?.resetBackend()
+    }
+    if (
+      patch.messageWorkerThreads !== undefined &&
+      patch.messageWorkerThreads !== previous.messageWorkerThreads
+    ) {
+      messages?.applyWorkerSetting(settings.messageWorkerThreads)
+    }
+    store.audit('settings.update', 'settings', JSON.stringify(patch))
+    return settings
+  })
+
+  registerHandler(IPC.captchaStatus, noInput, () => captcha.status())
+  registerHandler(IPC.captchaSolve, asBase64Image, (imageBase64) => captcha.solve(imageBase64), { timeoutMs: 25_000 })
+
+  registerHandler(IPC.llbotStatus, noInput, () => llbot.status())
+  registerHandler(IPC.llbotStart, noInput, () => llbot.start(), { timeoutMs: 40_000 })
+  registerHandler(IPC.llbotStop, noInput, () => llbot.stop(), { timeoutMs: 10_000 })
+  registerHandler(IPC.llbotOpenWebui, noInput, () => llbot.openWebUi())
+  registerHandler(IPC.hardwareInfo, noInput, () => hardware.detect())
+  registerHandler(IPC.performanceStats, noInput, () => messages.workerStats())
+}
+
+app.whenReady().then(async () => {
+  app.setAppUserModelId('com.ahmu.mozhou')
+  ensureLogsDir()
+  configureSessionSecurity()
+  store = new Store()
+  backups = new BackupService(store, {
+    quiesce: () => {
+      taskEngine?.stop()
+      sessionKeeper?.stop()
+      messages?.stop()
+    }
+  })
+  vault = new CredentialVault()
+  notifier = new Notifier(store)
+  hardware = new HardwareService()
+  captcha = new CaptchaService(() => store.getSettings())
+  llbot = new LlbotSupervisor(
+    () => store.getSettings(),
+    (host) => vault.get(host)?.password,
+    () => undefined
+  )
+  lms = new LmsService(store)
+  campus = new CampusService(vault, store)
+  taskEngine = new TaskEngine(store, lms, notifier)
+  sessionKeeper = new SessionKeeper(store, campus)
+  messages = new MessageService(store, () => store.getSettings(), (host) => vault.get(host)?.password, notifier)
+  updates = new UpdateService()
+  ehallForm = new EhallFormService(store, vault, captcha)
+  jwgl = new JwglService(store, vault, captcha)
+  trayService = new TrayService({
+    showWindow: () => showMainWindow(),
+    syncMessages: async () => {
+      await messages.syncNow()
+    },
+    reconnectCampus: async () => {
+      await campus.reconnect()
+    },
+    startLlbot: async () => {
+      await llbot.start()
+    },
+    quit: () => app.quit()
+  })
+  registerIpc()
+  trayService.create(store.getSettings())
+  applyLoginItemSettings(store.getSettings())
+  createWindow()
+  // Campus probing can block on the campus portal for up to 15 seconds. The
+  // window must be visible first; the probe updates the status asynchronously.
+  void campus.probe(true).catch((error) => logWarn('bootstrap', '首次校园网探测失败', error))
+  taskEngine.start()
+  sessionKeeper.start()
+  messages.start()
+  llbot.startMonitor()
+  void lms.refreshProfile().catch(() => undefined)
+
+  logInfo('app', '墨舟启动', { version: app.getVersion() })
+
+  app.on('activate', () => {
+    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+  })
+})
+
+process.on('uncaughtException', (error) => logError('process', 'uncaughtException', error))
+process.on('unhandledRejection', (reason) => logError('process', 'unhandledRejection', reason))
+
+app.on('window-all-closed', () => {
+  if (process.platform !== 'darwin' && !trayService?.shouldCloseToTray()) app.quit()
+})
+
+app.on('before-quit', () => {
+  isQuitting = true
+  saveWindowState()
+  taskEngine?.stop()
+  sessionKeeper?.stop()
+  messages?.stop()
+  captcha?.dispose()
+  void llbot?.dispose()
+  ehallForm?.dispose()
+  trayService?.destroy()
+  store?.close()
+})

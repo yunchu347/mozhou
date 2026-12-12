@@ -1,0 +1,329 @@
+{
+  "count": 54,
+  "services": [
+    {
+      "id": "3946343B-8B5F-44CB-9731-F79240B493CF",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=3946343B-8B5F-44CB-9731-F79240B493CF",
+      "title": "安徽医科大学教职工请销假申请",
+      "department": "人力资源部"
+    },
+    {
+      "id": "FB68671A-5F2E-4D43-8A51-18CF21F445AF",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=FB68671A-5F2E-4D43-8A51-18CF21F445AF",
+      "title": "安徽医科大学预开票据申请",
+      "department": "财务处"
+    },
+    {
+      "id": "FF261FC6-FB65-4422-BB78-01DD4965C7C0",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=FF261FC6-FB65-4422-BB78-01DD4965C7C0",
+      "title": "堡垒机账号申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "ADDFC4F7-A101-4D42-8FEC-F6170B37489E",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=ADDFC4F7-A101-4D42-8FEC-F6170B37489E",
+      "title": "毕业生解除或补办协议申请表",
+      "department": "学生处（党委学工部、就业指导中心）"
+    },
+    {
+      "id": "DFCA4C00-7A78-4E10-B0AB-7462C4D07C1C",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=DFCA4C00-7A78-4E10-B0AB-7462C4D07C1C",
+      "title": "财会档案查阅申请",
+      "department": "财务处"
+    },
+    {
+      "id": "87CB666D-5830-4059-9289-901A4E5F3E40",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=87CB666D-5830-4059-9289-901A4E5F3E40",
+      "title": "党员组织关系转入登记表单",
+      "department": "党委组织部（党校）"
+    },
+    {
+      "id": "21F38878-661B-43FB-A97E-A4E44F3269B8",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=21F38878-661B-43FB-A97E-A4E44F3269B8",
+      "title": "电子签章系统对接申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "F4AB47AB-7625-48DC-95D6-B977843CBC30",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=F4AB47AB-7625-48DC-95D6-B977843CBC30",
+      "title": "大学生医保申请",
+      "department": "财务处"
+    },
+    {
+      "id": "064357E0-CA97-4685-83B7-0FFCD6AC460D",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=064357E0-CA97-4685-83B7-0FFCD6AC460D",
+      "title": "单位电子邮箱申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "FB8337C5-792F-4524-8434-2290DC8A2079",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=FB8337C5-792F-4524-8434-2290DC8A2079",
+      "title": "大学生医保汇总",
+      "department": "财务处"
+    },
+    {
+      "id": "28A68D27-097B-48E6-94D1-35D093CC268C",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=28A68D27-097B-48E6-94D1-35D093CC268C",
+      "title": "非学历教育项目立项审批备案程序",
+      "department": "教务处（实验教学中心）"
+    },
+    {
+      "id": "8DE5B975-2B8D-4819-8BAB-4080A93604C3",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=8DE5B975-2B8D-4819-8BAB-4080A93604C3",
+      "title": "非学历教育项目结项备案程序",
+      "department": "教务处（实验教学中心）"
+    },
+    {
+      "id": "268E4DAA-1DBC-407F-A911-B4960B7C5030",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=268E4DAA-1DBC-407F-A911-B4960B7C5030",
+      "title": "个人电子邮箱申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "303F2058-EA9B-41B5-808A-A143E816B65E",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=303F2058-EA9B-41B5-808A-A143E816B65E",
+      "title": "共享数据中心数据使用申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "0C4708D5-DB5E-475A-9F89-D71465E04410",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=0C4708D5-DB5E-475A-9F89-D71465E04410",
+      "title": "会馆中心使用申请",
+      "department": "党政办公室"
+    },
+    {
+      "id": "4613F155-95DC-4387-8F5F-45B7F85A89B1",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=4613F155-95DC-4387-8F5F-45B7F85A89B1",
+      "title": "教职工外出讲学活动备案申请",
+      "department": "党委宣传部（新闻中心）"
+    },
+    {
+      "id": "49DC1EC9-5873-451D-87B2-FE8C1251FED5",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=49DC1EC9-5873-451D-87B2-FE8C1251FED5",
+      "title": "捐赠协议线上审批",
+      "department": "社会合作处"
+    },
+    {
+      "id": "84008AC9-F28F-420F-A633-6D00167CC01A",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=84008AC9-F28F-420F-A633-6D00167CC01A",
+      "title": "两会议题档案查阅申请",
+      "department": "学校办公室"
+    },
+    {
+      "id": "16CE7238-33DB-4E59-BF0F-6FD0CD37ECAC",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=16CE7238-33DB-4E59-BF0F-6FD0CD37ECAC",
+      "title": "录播教室使用申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "F5085057-3328-4B58-9C2A-1F0FE7729643",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=F5085057-3328-4B58-9C2A-1F0FE7729643",
+      "title": "梅山路校区体育馆、青年之家、第二课堂场地预约",
+      "department": "团委（艺术教育中心）"
+    },
+    {
+      "id": "57BCE86B-83DF-4559-B127-8EEA61EA663D",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=57BCE86B-83DF-4559-B127-8EEA61EA663D",
+      "title": "人才安置费领取申请",
+      "department": "财务处"
+    },
+    {
+      "id": "1C42583A-475D-44B4-829A-FBEE587C5F72",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=1C42583A-475D-44B4-829A-FBEE587C5F72",
+      "title": "师资进修申请",
+      "department": "人力资源部"
+    },
+    {
+      "id": "82F9F31A-E3BB-46DD-8515-9B27D9A4F125",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=82F9F31A-E3BB-46DD-8515-9B27D9A4F125",
+      "title": "事业单位法人证书复印件申请",
+      "department": "学校办公室"
+    },
+    {
+      "id": "8F9EAB94-885A-4D5A-A13D-AEC81D228CCD",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=8F9EAB94-885A-4D5A-A13D-AEC81D228CCD",
+      "title": "社会合作项目审批/备案程序",
+      "department": "社会合作处"
+    },
+    {
+      "id": "D1F1CF14-A0D3-4E6E-B379-30293D77A86C",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=D1F1CF14-A0D3-4E6E-B379-30293D77A86C",
+      "title": "统一通讯平台消息对接申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "D8BFB4F8-CD14-428C-9E57-CAA6E1F9577E",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=D8BFB4F8-CD14-428C-9E57-CAA6E1F9577E",
+      "title": "统一身份认证接入申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "C16A894D-1D38-4F32-A65D-831E198D5F1A",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=C16A894D-1D38-4F32-A65D-831E198D5F1A",
+      "title": "特殊设备入网申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "CBC073BB-F450-47A2-92E8-A4CFE1541964",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=CBC073BB-F450-47A2-92E8-A4CFE1541964",
+      "title": "网上服务大厅在线办理流程开发申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "9D8EFB85-B0C6-415B-BA6C-3FB71C40DBFB",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=9D8EFB85-B0C6-415B-BA6C-3FB71C40DBFB",
+      "title": "物理服务器托管申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "6207FB87-A4A6-4D25-8FF0-D0204540063E",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=6207FB87-A4A6-4D25-8FF0-D0204540063E",
+      "title": "网站/信息系统备案",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "46B2E029-4E1C-4BF1-9B6E-3BF4334641C7",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=46B2E029-4E1C-4BF1-9B6E-3BF4334641C7",
+      "title": "网站群建站申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "14439F9F-E42B-4F65-8AA6-EFA61D0377C3",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=14439F9F-E42B-4F65-8AA6-EFA61D0377C3",
+      "title": "学生开展体育类社团活动审批",
+      "department": "团委（艺术教育中心）"
+    },
+    {
+      "id": "DE58E38D-E172-498A-8827-51338579DF9A",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=DE58E38D-E172-498A-8827-51338579DF9A",
+      "title": "校园新媒体备案登记申请",
+      "department": "党委宣传部（新闻中心）"
+    },
+    {
+      "id": "B89D86A9-4175-4799-9890-DA84EA885C8F",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=B89D86A9-4175-4799-9890-DA84EA885C8F",
+      "title": "学生住宿申请",
+      "department": "学生公寓管理服务中心"
+    },
+    {
+      "id": "88CA5C16-DFDF-420E-82D9-6B0F494C2650",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=88CA5C16-DFDF-420E-82D9-6B0F494C2650",
+      "title": "学生线上申请退医保费",
+      "department": "财务处"
+    },
+    {
+      "id": "00F3A2D0-455F-4278-B095-5D24507A95A4",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=00F3A2D0-455F-4278-B095-5D24507A95A4",
+      "title": "校友返校接待服务工作审批",
+      "department": "社会合作处"
+    },
+    {
+      "id": "2B67D8BC-4E65-4272-9836-5B9007F2AB7C",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=2B67D8BC-4E65-4272-9836-5B9007F2AB7C",
+      "title": "学校重大活动网络保障申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "7E39BA48-3317-4562-8AAA-9E0152443A70",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=7E39BA48-3317-4562-8AAA-9E0152443A70",
+      "title": "学生线上申请退住宿费",
+      "department": "财务处"
+    },
+    {
+      "id": "15A4880D-FF0C-4144-9B6F-059AD306E19B",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=15A4880D-FF0C-4144-9B6F-059AD306E19B",
+      "title": "学杂费线上办理退费申请",
+      "department": "财务处"
+    },
+    {
+      "id": "6C96DD42-0E08-4853-884E-811D5CB0E182",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=6C96DD42-0E08-4853-884E-811D5CB0E182",
+      "title": "校园网临时账号申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "B8F20BAF-0CA2-434B-B466-E783FBD23378",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=B8F20BAF-0CA2-434B-B466-E783FBD23378",
+      "title": "校园宣传设施和宣传品审批",
+      "department": "党委宣传部（新闻中心）"
+    },
+    {
+      "id": "14DA0AB3-B20F-42C5-B7BD-8BE841A8B842",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=14DA0AB3-B20F-42C5-B7BD-8BE841A8B842",
+      "title": "学籍异动申请",
+      "department": "教务处（实验教学中心）"
+    },
+    {
+      "id": "9722D57C-1BC8-40C8-93B3-E724A226600A",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=9722D57C-1BC8-40C8-93B3-E724A226600A",
+      "title": "校园卡（临时卡）新办·延期",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "1F04A7D4-30E6-4A7D-BD9D-2C9FE29A2C50",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=1F04A7D4-30E6-4A7D-BD9D-2C9FE29A2C50",
+      "title": "先进学生党支部申请",
+      "department": "党委组织部（党校）"
+    },
+    {
+      "id": "5075406F-7B8C-4ACB-977B-F2F1CF7912E2",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=5075406F-7B8C-4ACB-977B-F2F1CF7912E2",
+      "title": "学生银行卡变更申请",
+      "department": "财务处"
+    },
+    {
+      "id": "F760C0DF-160E-4D6F-A6FF-79AFFA770854",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=F760C0DF-160E-4D6F-A6FF-79AFFA770854",
+      "title": "虚拟服务器申请",
+      "department": "网络与信息化管理处"
+    },
+    {
+      "id": "8BA7E299-63AF-4F6A-9FAD-DF5853C4F51F",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=8BA7E299-63AF-4F6A-9FAD-DF5853C4F51F",
+      "title": "优秀学生党员申请",
+      "department": "党委组织部（党校）"
+    },
+    {
+      "id": "AC787530-1120-467E-86D1-37C9FCD6A66A",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=AC787530-1120-467E-86D1-37C9FCD6A66A",
+      "title": "优秀团干推荐审批表（教职工）",
+      "department": "团委（艺术教育中心）"
+    },
+    {
+      "id": "DDB81A72-BD17-414F-9B1E-B5CC0FB52416",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=DDB81A72-BD17-414F-9B1E-B5CC0FB52416",
+      "title": "优秀团干推荐审批表（学生）",
+      "department": "团委（艺术教育中心）"
+    },
+    {
+      "id": "1E638676-2A6D-46DB-BE62-3F6B0E0DE9EA",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=1E638676-2A6D-46DB-BE62-3F6B0E0DE9EA",
+      "title": "优秀团员推荐审批表",
+      "department": "团委（艺术教育中心）"
+    },
+    {
+      "id": "C8F6E7E8-ED4B-4CA2-8296-7146F76B68FC",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=C8F6E7E8-ED4B-4CA2-8296-7146F76B68FC",
+      "title": "研究生英文成绩单申领",
+      "department": "研究生学院（党委研究生工作部）"
+    },
+    {
+      "id": "5FF061CE-8AA4-4C61-9A85-DFC4F2348D43",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=5FF061CE-8AA4-4C61-9A85-DFC4F2348D43",
+      "title": "研究生学术活动记录本、课题研究记录本申领表",
+      "department": "研究生学院（党委研究生工作部）"
+    },
+    {
+      "id": "1583BB85-8AA6-4F14-805C-967BE48F248D",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=1583BB85-8AA6-4F14-805C-967BE48F248D",
+      "title": "研究生评奖评优证书补办申请",
+      "department": "研究生学院（党委研究生工作部）"
+    },
+    {
+      "id": "8CE56261-77BB-4AEE-BA7F-A75891793D6A",
+      "url": "https://ehall.ahmu.edu.cn/ahmu_portal/guide.do?id=8CE56261-77BB-4AEE-BA7F-A75891793D6A",
+      "title": "智慧校园服务号接入申请",
+      "department": "网络与信息化管理处"
+    }
+  ]
+}

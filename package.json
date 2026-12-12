@@ -1,0 +1,91 @@
+{
+  "name": "mozhou",
+  "version": "1.7.0",
+  "private": true,
+  "description": "墨舟 - 安徽医科大学校园事务桌面端",
+  "productName": "墨舟",
+  "author": "Mozhou",
+  "license": "MIT",
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "build:dawnui": "node scripts/build-dawnui.mjs",
+    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-bridges.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs",
+    "dist": "electron-vite build && electron-builder --win nsis",
+    "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1"
+  },
+  "dependencies": {
+    "@fluentui/react-components": "^9.72.0",
+    "@fluentui/react-icons": "^2.0.300",
+    "electron-updater": "^6.3.9",
+    "piscina": "5.4.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^45.0.0",
+    "electron-builder": "^26.0.12",
+    "electron-vite": "^4.0.0",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  },
+  "build": {
+    "appId": "com.ahmu.mozhou",
+    "productName": "墨舟",
+    "copyright": "Copyright © 2026 Mozhou",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "resources/**/*",
+      "package.json",
+      "node_modules/piscina/**/*",
+      "node_modules/@napi-rs/nice/**/*"
+    ],
+    "asarUnpack": [
+      "out/main/messageWorker.js",
+      "node_modules/@napi-rs/nice/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "sidecars",
+        "to": "sidecars",
+        "filter": [
+          "**/*",
+          "!**/.venv/**",
+          "!**/build/**",
+          "!**/dist/**",
+          "!**/__pycache__/**",
+          "!**/*.spec"
+        ]
+      }
+    ],
+    "win": {
+      "icon": "resources/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "墨舟",
+      "artifactName": "Mozhou-Setup-${version}.${ext}"
+    }
+  }
+}
