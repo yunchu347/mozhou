@@ -1,5 +1,5 @@
 import { app, BrowserWindow, ipcMain, screen, session, shell, type Session, type WebContents } from 'electron'
-import { existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
 import { IPC } from '../shared/contracts'
 import type { AutofillResult, RuntimeInfo, WindowState } from '../shared/contracts'
@@ -50,7 +50,7 @@ import { TrayService } from './services/tray'
 import { HardwareService } from './services/hardware'
 import { LlbotSupervisor } from './services/llbot'
 import { BackupService } from './services/backup'
-import { ensureLogsDir, getLogsPath, logError, logInfo, logWarn } from './services/logger'
+import { ensureLogsDir, getLogsPath, logError, logInfo, logWarn, redact } from './services/logger'
 import { MozhouError } from './services/errors'
 
 declare const __MOZHOU_BUILD_DATE__: string
@@ -328,6 +328,72 @@ function assertAllowedPath(target: string): string {
   return normalized
 }
 
+async function buildDiagnostics(): Promise<Record<string, unknown>> {
+  const dataDir = join(app.getPath('userData'), 'data')
+  const db = join(dataDir, 'mozhou.db')
+  const wal = join(dataDir, 'mozhou.db-wal')
+  const logs = getLogsPath()
+  const logBytes = existsSync(logs)
+    ? readdirSync(logs).reduce((sum, name) => {
+        try {
+          return sum + statSync(join(logs, name)).size
+        } catch {
+          return sum
+        }
+      }, 0)
+    : 0
+  const memory = process.memoryUsage()
+  const llbotStatus = llbot.status()
+  const hardwareInfo = await hardware.detect()
+  // IPC uses structured clone, so strip anything non-cloneable (functions,
+  // class instances, undefined-valued keys) down to plain JSON.
+  return JSON.parse(JSON.stringify({
+    version: app.getVersion(),
+    platform: process.platform,
+    arch: process.arch,
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    userDataPath: app.getPath('userData'),
+    databaseBytes: existsSync(db) ? statSync(db).size : 0,
+    walBytes: existsSync(wal) ? statSync(wal).size : 0,
+    logBytes,
+    uptimeSec: Math.round(process.uptime()),
+    memoryRss: memory.rss,
+    worker: messages.workerStats(),
+    llbot: llbotStatus,
+    hardware: hardwareInfo
+  }))
+}
+
+/** 日志尾部整段过一遍脱敏，诊断包里不留凭据。 */
+function redactedLogTail(lines = 300): string {
+  const file = join(getLogsPath(), 'main.log')
+  if (!existsSync(file)) return ''
+  try {
+    const text = readFileSync(file, 'utf8')
+    return redact(text.split(/\r?\n/).slice(-lines).join('\n'))
+  } catch {
+    return ''
+  }
+}
+
+/** 诊断包只写 userData/diagnostics，不含数据库内容，可直接发给别人排查。 */
+function writeDiagnosticsBundle(reason: string, snapshot: Record<string, unknown>): string {
+  const dir = join(app.getPath('userData'), 'diagnostics')
+  mkdirSync(dir, { recursive: true })
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-')
+  const file = join(dir, `mozhou-diagnostics-${stamp}.json`)
+  const payload = {
+    generatedAt: new Date().toISOString(),
+    reason,
+    snapshot,
+    logTail: redactedLogTail()
+  }
+  writeFileSync(file, JSON.stringify(payload, null, 2), 'utf8')
+  return file
+}
+
 function registerIpc(): void {
   registerHandler(IPC.appBootstrap, noInput, () => bootstrap(), { timeoutMs: 8_000 })
   registerHandler(IPC.appRuntime, noInput, () => runtimeInfo())
@@ -376,44 +442,13 @@ function registerIpc(): void {
     }, 400)
     return true
   }, { timeoutMs: 60_000 })
-  registerHandler(IPC.appDiagnostics, noInput, async () => {
-    const dataDir = join(app.getPath('userData'), 'data')
-    const db = join(dataDir, 'mozhou.db')
-    const wal = join(dataDir, 'mozhou.db-wal')
-    const logs = getLogsPath()
-    const logBytes = existsSync(logs)
-      ? readdirSync(logs).reduce((sum, name) => {
-          try {
-            return sum + statSync(join(logs, name)).size
-          } catch {
-            return sum
-          }
-        }, 0)
-      : 0
-    const memory = process.memoryUsage()
-    const llbotStatus = llbot.status()
-    const hardwareInfo = await hardware.detect()
-    // IPC uses structured clone, so strip anything non-cloneable (functions,
-    // class instances, undefined-valued keys) down to plain JSON.
-    const snapshot = JSON.parse(JSON.stringify({
-      version: app.getVersion(),
-      platform: process.platform,
-      arch: process.arch,
-      electron: process.versions.electron,
-      chrome: process.versions.chrome,
-      node: process.versions.node,
-      userDataPath: app.getPath('userData'),
-      databaseBytes: existsSync(db) ? statSync(db).size : 0,
-      walBytes: existsSync(wal) ? statSync(wal).size : 0,
-      logBytes,
-      uptimeSec: Math.round(process.uptime()),
-      memoryRss: memory.rss,
-      worker: messages.workerStats(),
-      llbot: llbotStatus,
-      hardware: hardwareInfo
-    }))
-    return snapshot
-  }, { timeoutMs: 15_000 })
+  registerHandler(IPC.appDiagnostics, noInput, () => buildDiagnostics(), { timeoutMs: 15_000 })
+  registerHandler(IPC.appExportDiagnostics, noInput, async () => {
+    const snapshot = await buildDiagnostics()
+    const path = writeDiagnosticsBundle('manual', snapshot)
+    store.audit('diagnostics.export', path, '导出诊断包')
+    return { path }
+  }, { timeoutMs: 20_000 })
 
   registerHandler(IPC.credentialsStatus, asHost, (host) => vault.status(host))
   registerHandler(IPC.credentialsAutofill, noInput, async (): Promise<AutofillResult> => {
@@ -596,7 +631,7 @@ app.whenReady().then(async () => {
   taskEngine = new TaskEngine(store, lms, notifier)
   sessionKeeper = new SessionKeeper(store, campus)
   messages = new MessageService(store, () => store.getSettings(), (host) => vault.get(host)?.password, notifier)
-  updates = new UpdateService(() => store.getSettings().githubToken)
+  updates = new UpdateService()
   ehallForm = new EhallFormService(store, vault, captcha)
   jwgl = new JwglService(store, vault, captcha)
   trayService = new TrayService({
@@ -632,7 +667,18 @@ app.whenReady().then(async () => {
   })
 })
 
-process.on('uncaughtException', (error) => logError('process', 'uncaughtException', error))
+process.on('uncaughtException', (error) => {
+  logError('process', 'uncaughtException', error)
+  try {
+    // 崩溃时服务可能已经不可用，只写能拿到的最小快照，日志尾部仍然脱敏。
+    writeDiagnosticsBundle('crash', {
+      version: app.getVersion(),
+      error: redact(error instanceof Error ? `${error.name}: ${error.message}` : String(error))
+    })
+  } catch {
+    // 诊断包写不出来也不能再抛第二次异常。
+  }
+})
 process.on('unhandledRejection', (reason) => logError('process', 'unhandledRejection', reason))
 
 app.on('window-all-closed', () => {

@@ -109,3 +109,10 @@ export function isAllowedUpdateApiUrl(raw: string): boolean {
   if (!url) return false
   return url.hostname.toLowerCase() === 'api.github.com'
 }
+
+/** API 配额用尽时的备用版本查询只认 github.com 的 releases 页面。 */
+export function isAllowedUpdatePageUrl(raw: string): boolean {
+  const url = parseHttps(raw)
+  if (!url) return false
+  return url.hostname.toLowerCase() === 'github.com' && url.pathname.includes('/releases/')
+}

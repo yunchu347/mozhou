@@ -29,10 +29,21 @@ check(/SHA256 校验失败/.test(update) && /unlinkSync\(target\)/.test(update),
 check(/async install\(\)[\s\S]*sha256File\(path\)/.test(update), 'install() 必须重新校验已下载文件')
 check(/MAX_INSTALLER_BYTES/.test(update), '必须限制安装包体积上限')
 
-/* Token 只能进请求头，不得进日志或返回值。 */
-check(/Authorization\s*=\s*`Bearer \$\{token\}`/.test(update), 'Token 必须走 Authorization 头')
+/* 更新源必须是公开的 releases-only 仓库，且不得再带任何凭据。 */
+check(/const REPO = '[^']*mozhou-releases'/.test(update), '更新源必须指向公开的 mozhou-releases 仓库')
+check(!/Authorization/.test(update) && !/Bearer/.test(update), '公开更新源不得再发送任何凭据')
+check(!/githubToken/.test(update), 'update.ts 不得再读 GitHub Token')
 check(/token/i.test(logger), 'logger 的脱敏规则必须覆盖 token')
-check(!/\btoken:\s*token\b/.test(update), 'update.ts 不得把 token 作为字段返回')
+
+/* 匿名 API 有配额上限，必须有不经 API 的备用版本查询。 */
+check(/export function isAllowedUpdatePageUrl/.test(security), 'security.ts 必须导出 isAllowedUpdatePageUrl')
+check(/isAllowedUpdatePageUrl\(/.test(update), '备用版本查询必须校验域名')
+check(/redirect:\s*'manual'/.test(update), '备用查询必须手动跟随重定向以读取版本号')
+check(/releases\/latest\?t=/.test(update), '备用查询必须带时间戳，绕开 /releases/latest 的边缘缓存')
+
+/* 拿不到哈希就拒绝安装，不能只校验体积。 */
+check(/digestFromSums/.test(update), '必须能从 SHA256SUMS.txt 取哈希')
+check(/更新源没有提供 SHA256/.test(update), '缺少哈希时必须删除安装包并拒绝')
 
 /* IPC 通道与超时：下载允许长超时，检查与安装用短超时。 */
 check(/IPC\.appDownloadUpdate[\s\S]*900_000/.test(main), '下载通道超时应为 900_000ms')

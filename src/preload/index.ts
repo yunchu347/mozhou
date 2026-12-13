@@ -87,6 +87,7 @@ const api: AppApi = {
   getUpdateProgress: (): Promise<UpdateProgress | null> => invoke(IPC.appUpdateProgress),
   listAuditLogs: (query: { limit?: number; offset?: number; actionPrefix?: string }): Promise<AuditPage> => invoke(IPC.auditList, query),
   getDiagnostics: (): Promise<DiagnosticsSnapshot> => invoke(IPC.appDiagnostics),
+  exportDiagnostics: (): Promise<{ path: string }> => invoke(IPC.appExportDiagnostics),
   listBackups: (): Promise<BackupInfo[]> => invoke(IPC.backupList),
   createBackup: (): Promise<BackupInfo> => invoke(IPC.backupCreate),
   restoreBackup: (path: string): Promise<boolean> => invoke(IPC.backupRestore, path),

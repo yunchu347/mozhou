@@ -46,6 +46,7 @@ export const IPC = {
   appUpdateProgress: 'app:update-progress',
   auditList: 'audit:list',
   appDiagnostics: 'app:diagnostics',
+  appExportDiagnostics: 'app:export-diagnostics',
   backupList: 'backup:list',
   backupCreate: 'backup:create',
   backupRestore: 'backup:restore',
@@ -247,6 +248,7 @@ export interface AppApi {
   getUpdateProgress: () => Promise<UpdateProgress | null>
   listAuditLogs: (query: { limit?: number; offset?: number; actionPrefix?: string }) => Promise<AuditPage>
   getDiagnostics: () => Promise<DiagnosticsSnapshot>
+  exportDiagnostics: () => Promise<{ path: string }>
   listBackups: () => Promise<BackupInfo[]>
   createBackup: () => Promise<BackupInfo>
   restoreBackup: (path: string) => Promise<boolean>

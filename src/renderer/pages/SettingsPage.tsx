@@ -35,6 +35,8 @@ export function SettingsPage({
   const [diagnostics, setDiagnostics] = useState<DiagnosticsSnapshot | null>(null)
   const [backupBusy, setBackupBusy] = useState(false)
   const [confirmingRestore, setConfirmingRestore] = useState<string | null>(null)
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [diagPath, setDiagPath] = useState('')
 
   useEffect(() => {
     void window.mozhou.captchaStatus().then(setCaptcha)
@@ -174,6 +176,18 @@ export function SettingsPage({
         message: error instanceof Error ? error.message : String(error),
         checkedAt: new Date().toISOString()
       })
+    }
+  }
+
+  const exportDiagnostics = async () => {
+    setDiagBusy(true)
+    try {
+      const result = await window.mozhou.exportDiagnostics()
+      setDiagPath(result.path)
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    } finally {
+      setDiagBusy(false)
     }
   }
 
@@ -594,10 +608,6 @@ export function SettingsPage({
               <input className="input mono" defaultValue={settings.lmsSubmitEndpoint} onChange={(event) => schedulePatch('lmsSubmitEndpoint', event.target.value)} placeholder="/api/activities/{activityId}/submissions，留空=人工窗口" />
             </label>
             <div className="notice">接口模板里的 <code>{'{activityId}'}</code> 会替换成任务的活动 ID。留空时点「提交」会打开 LMS 作业页并把草稿填进编辑器，由你自己点提交。</div>
-            <label className="form-row">
-              <span className="form-label">GitHub Token</span>
-              <input className="input mono" type="password" defaultValue={settings.githubToken} onChange={(event) => schedulePatch('githubToken', event.target.value)} placeholder="只读 repo scope，用于私有仓库拉更新" />
-            </label>
           </div>
         </div>
 
@@ -618,6 +628,18 @@ export function SettingsPage({
               <span className="form-label">日志目录</span>
               <button className="btn btn-mini btn-ghost" onClick={() => void window.mozhou.openLogs().catch(() => undefined)}>打开日志</button>
             </div>
+            <div className="form-row">
+              <span className="form-label">诊断包</span>
+              <button className="btn btn-mini btn-ghost" onClick={() => void exportDiagnostics()} disabled={diagBusy}>
+                {diagBusy ? '正在导出…' : '导出诊断包'}
+              </button>
+            </div>
+            {diagPath ? (
+              <div className="notice">
+                已导出到 <code>{diagPath}</code>（运行快照 + 脱敏日志尾部，不含数据库内容）。
+                <button className="btn btn-mini btn-ghost" onClick={() => void window.mozhou.openPath(diagPath).catch(() => undefined)}>打开</button>
+              </div>
+            ) : null}
             <div className="form-row">
               <span className="form-label">更新检查</span>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

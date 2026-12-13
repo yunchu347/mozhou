@@ -3,11 +3,16 @@ import { createHash } from 'node:crypto'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import type { UpdateInfo } from '../../shared/contracts'
-import { isAllowedUpdateApiUrl, isAllowedUpdateDownloadUrl } from '../security'
+import { isAllowedUpdateApiUrl, isAllowedUpdateDownloadUrl, isAllowedUpdatePageUrl } from '../security'
 import { logWarn } from './logger'
 
-const REPO = 'yunchu347/mozhou'
+/**
+ * 更新源是公开的 releases-only 仓库：任何人无需凭据即可检查与下载。
+ * 仓库里只有构建产物，源码仍在私有仓库。
+ */
+const REPO = 'yunchu347/mozhou-releases'
 const MAX_INSTALLER_BYTES = 800 * 1024 * 1024
+const SUMS_NAME = 'SHA256SUMS.txt'
 
 interface ReleaseAsset {
   name: string
@@ -56,35 +61,64 @@ function sha256File(path: string): Promise<string> {
 }
 
 /**
- * Updates read the project's GitHub Releases. Private repositories need a
- * read-only token; without one the check only reports versions and never
- * downloads. Every installer is verified against the release's sha256 digest
- * before it may be launched.
+ * 匿名 API 有每 IP 每小时 60 次的上限，校园网出口 NAT 后面几十台机器会一起撞上。
+ * 撞上限时改走网页的 latest 重定向：它不计入 API 配额，代价是拿不到 asset 元数据，
+ * 所以此时必须用同一 release 里的 SHA256SUMS.txt 作为哈希来源，拿不到就拒绝安装。
  */
 export class UpdateService {
   private progress?: DownloadProgress
   private downloadedPath?: string
   private downloadedVersion?: string
 
-  constructor(private readonly getToken: () => string = () => '') {}
-
   getProgress(): DownloadProgress | undefined {
     return this.progress
   }
 
-  private async fetchRelease(): Promise<{ payload: ReleasePayload; authenticated: boolean }> {
-    const headers: Record<string, string> = {
-      Accept: 'application/vnd.github+json',
-      'User-Agent': 'mozhou-desktop'
-    }
-    const token = this.getToken().trim()
-    if (token) headers.Authorization = `Bearer ${token}`
-    const response = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
-      headers,
+  private async fetchViaApi(): Promise<ReleasePayload> {
+    const url = `https://api.github.com/repos/${REPO}/releases/latest`
+    if (!isAllowedUpdateApiUrl(url)) throw new Error('更新源地址不在允许范围内')
+    const response = await fetch(url, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'mozhou-desktop' },
       signal: AbortSignal.timeout(10_000)
     })
     if (!response.ok) throw new Error(`更新服务返回 ${response.status}`)
-    return { payload: (await response.json()) as ReleasePayload, authenticated: Boolean(token) }
+    return (await response.json()) as ReleasePayload
+  }
+
+  private async fetchViaRedirect(): Promise<ReleasePayload> {
+    // 带时间戳绕开 GitHub 对 /releases/latest 的边缘缓存：新版本发布后几分钟内缓存仍会指向旧标签。
+    const url = `https://github.com/${REPO}/releases/latest?t=${Date.now()}`
+    if (!isAllowedUpdatePageUrl(url)) throw new Error('更新源地址不在允许范围内')
+    const response = await fetch(url, {
+      headers: { 'User-Agent': 'mozhou-desktop' },
+      redirect: 'manual',
+      signal: AbortSignal.timeout(10_000)
+    })
+    const location = response.headers.get('location') ?? ''
+    const matched = /\/releases\/tag\/(v?[\d.]+)\/?$/.exec(location)
+    if (!matched) throw new Error(`无法从重定向解析版本（${response.status}）`)
+    const tag = matched[1]
+    const version = tag.replace(/^v/i, '')
+    const base = `https://github.com/${REPO}/releases/download/${tag}`
+    return {
+      tag_name: tag,
+      name: `墨舟 ${version}`,
+      body: '',
+      html_url: `https://github.com/${REPO}/releases/tag/${tag}`,
+      assets: [
+        { name: `Mozhou-Setup-${version}.exe`, size: 0, digest: null, browser_download_url: `${base}/Mozhou-Setup-${version}.exe` },
+        { name: SUMS_NAME, size: 0, digest: null, browser_download_url: `${base}/${SUMS_NAME}` }
+      ]
+    }
+  }
+
+  private async fetchRelease(): Promise<ReleasePayload> {
+    try {
+      return await this.fetchViaApi()
+    } catch (error) {
+      logWarn('update', 'API 查询失败，改用 releases/latest 重定向', error)
+      return await this.fetchViaRedirect()
+    }
   }
 
   async check(): Promise<UpdateInfo> {
@@ -93,7 +127,7 @@ export class UpdateService {
       return { status: 'not-available', message: '开发版本不检查更新', version: app.getVersion(), checkedAt }
     }
     try {
-      const { payload } = await this.fetchRelease()
+      const payload = await this.fetchRelease()
       const remote = payload.tag_name ?? ''
       if (!remote) throw new Error('更新源没有版本号')
       const current = app.getVersion()
@@ -122,14 +156,35 @@ export class UpdateService {
     }
   }
 
+  /** 同一 release 里的 SHA256SUMS.txt 是 API 不可用时唯一的哈希来源。 */
+  private async digestFromSums(assets: ReleaseAsset[], name: string): Promise<string> {
+    const sums = assets.find((asset) => asset.name === SUMS_NAME)
+    if (!sums) return ''
+    if (!isAllowedUpdateDownloadUrl(sums.browser_download_url)) return ''
+    const response = await fetch(sums.browser_download_url, {
+      headers: { 'User-Agent': 'mozhou-desktop' },
+      signal: AbortSignal.timeout(15_000)
+    })
+    if (!response.ok) return ''
+    const text = await response.text()
+    for (const line of text.split(/\r?\n/)) {
+      const parts = line.trim().split(/\s+/)
+      if (parts.length >= 2 && parts[parts.length - 1].replace(/^\*/, '') === name) {
+        return parts[0].replace(/^sha256:/i, '').toLowerCase()
+      }
+    }
+    return ''
+  }
+
   /** 下载最新安装包到 userData/downloads，边下边算哈希，最后与 release digest 比对。 */
   async download(): Promise<DownloadProgress> {
     const dir = join(app.getPath('userData'), 'downloads')
     mkdirSync(dir, { recursive: true })
     this.progress = { phase: 'downloading', received: 0, total: 0 }
     try {
-      const { payload } = await this.fetchRelease()
-      const asset = installerAsset(payload.assets ?? [])
+      const payload = await this.fetchRelease()
+      const assets = payload.assets ?? []
+      const asset = installerAsset(assets)
       if (!asset) throw new Error('最新版本没有安装包附件')
       if (!isAllowedUpdateDownloadUrl(asset.browser_download_url)) {
         throw new Error('安装包地址不在允许的下载域内')
@@ -137,10 +192,10 @@ export class UpdateService {
       const target = join(dir, asset.name)
       if (existsSync(target)) unlinkSync(target)
 
-      const headers: Record<string, string> = { 'User-Agent': 'mozhou-desktop' }
-      const token = this.getToken().trim()
-      if (token) headers.Authorization = `Bearer ${token}`
-      const response = await fetch(asset.browser_download_url, { headers, redirect: 'follow' })
+      const response = await fetch(asset.browser_download_url, {
+        headers: { 'User-Agent': 'mozhou-desktop' },
+        redirect: 'follow'
+      })
       if (!response.ok || !response.body) throw new Error(`下载失败：${response.status}`)
       const total = Number(response.headers.get('content-length') ?? asset.size ?? 0)
       this.progress = { phase: 'downloading', received: 0, total }
@@ -167,10 +222,14 @@ export class UpdateService {
 
       this.progress = { phase: 'verifying', received: this.progress.received, total }
       const digest = hash.digest('hex')
-      const expected = asset.digest?.replace(/^sha256:/i, '') ?? ''
+      const expected = (asset.digest?.replace(/^sha256:/i, '') || (await this.digestFromSums(assets, asset.name))).toLowerCase()
       const size = statSync(target).size
       if (size > MAX_INSTALLER_BYTES) throw new Error('安装包体积异常，已拒绝')
-      if (expected && digest.toLowerCase() !== expected.toLowerCase()) {
+      if (!expected) {
+        unlinkSync(target)
+        throw new Error('更新源没有提供 SHA256，安装包已删除')
+      }
+      if (digest.toLowerCase() !== expected) {
         unlinkSync(target)
         throw new Error('安装包 SHA256 校验失败，已删除')
       }
