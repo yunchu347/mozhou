@@ -1,11 +1,17 @@
 /**
- * 作业确认闸自动化的静态断言。
- * 与 check-security.mjs 同风格：断言主进程/设置/渲染层里可被重构悄悄破坏的不变量。
- * 这些正是「确认硬闸」的骨架，任何一条被破坏都说明自动化越过了人工确认。
+ * 作业确认闸自动化的静态断言 + 生产路径运行时断言。
+ *
+ * 与 check-security.mjs 同风格：先断言主进程/设置/渲染层里可被重构悄悄破坏的
+ * 不变量；随后用 TypeScript 转译真实源文件，在 Node 里跑生产路径：
+ *  - taskEngine.submit / approve / draftTask / saveDraft / reconcile 的真实分支；
+ *  - lms.submitText 的复核分支（未 confirmed 时绝不给 succeeded）；
+ *  - autoSubmit 的纯函数 verdictFromSubmission / isAllPassed。
+ * 这样不再只断言 helper 的字符串，而是断言真正会写库的那条路径。
  */
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (file) => readFileSync(resolve(root, file), 'utf8')
@@ -16,6 +22,7 @@ const check = (name, ok, detail = '') => {
 
 const autoSubmit = read('src/main/services/autoSubmit.ts')
 const taskEngine = read('src/main/services/taskEngine.ts')
+const lms = read('src/main/services/lms.ts')
 const database = read('src/main/services/database.ts')
 const settingsPage = read('src/renderer/pages/SettingsPage.tsx')
 const lmsPage = read('src/renderer/pages/LmsPage.tsx')
@@ -23,6 +30,15 @@ const contracts = read('src/shared/contracts.ts')
 const preload = read('src/preload/index.ts')
 const main = read('src/main/index.ts')
 const validators = read('src/main/ipc/validators.ts')
+const docs = read('docs/REGRESSION-1.11.0.md')
+
+/** 取一段源码：从 startMarker 到 endMarker（不含 endMarker）。 */
+function block(source, startMarker, endMarker) {
+  const start = source.indexOf(startMarker)
+  if (start < 0) return ''
+  const end = source.indexOf(endMarker, start + startMarker.length)
+  return source.slice(start, end < 0 ? source.length : end)
+}
 
 // --- 1. autoSubmitAfterConfirm 默认 false，且是可校验的布尔设置 ---
 check(
@@ -47,6 +63,12 @@ check(
   '自动提交守卫必须要求 confirmBeforeSubmit === true',
   /settings\.confirmBeforeSubmit\s*!==\s*true[\s\S]{0,40}return false/.test(autoSubmit)
 )
+check(
+  'taskEngine.submit 生产路径也必须检查 confirmBeforeSubmit === true',
+  /task\.status\s*!==\s*'approved'\s*\|\|\s*settings\.confirmBeforeSubmit\s*!==\s*true/.test(
+    block(taskEngine, 'async submit(id: string)', 'reviewDetail(')
+  )
+)
 
 // --- 3. 未过三审不能 approved：isApprovable 要求 awaiting-review + 三审全过 ---
 check(
@@ -69,8 +91,24 @@ check(
   'pickApprovable 必须基于 isApprovable',
   /pickApprovable[\s\S]{0,80}filter\(isApprovable\)/.test(autoSubmit)
 )
+check(
+  '单个 approve 生产路径必须调用 isApprovable',
+  /if \(!isApprovable\(task\)\)/.test(block(taskEngine, 'approve(id: string)', 'approveAll()'))
+)
+check(
+  'draftTask 必须调用 isAllPassed（不能只用 passes.every）',
+  /isAllPassed\(\{ \.\.\.task, reviewPasses: passes \}\)/.test(
+    block(taskEngine, 'async draftTask(id: string)', 'saveDraft(id: string')
+  )
+)
+check(
+  'saveDraft 必须调用 isAllPassed（不能只用 passes.every）',
+  /isAllPassed\(\{ \.\.\.task, reviewPasses: passes \}\)/.test(
+    block(taskEngine, 'saveDraft(id: string', 'async submit(id: string)')
+  )
+)
 
-// --- 4. 无回执不能 submitted：canAutoSubmit 只放行 approved，verdict 只认带回执的 succeeded ---
+// --- 4. 无回执不能 submitted：verdict 只认带回执的 succeeded ---
 check(
   'canAutoSubmit 只放行 approved 任务',
   /task\.status\s*!==\s*'approved'[\s\S]{0,20}return false/.test(autoSubmit)
@@ -88,7 +126,46 @@ check(
   /return 'unknown'/.test(autoSubmit)
 )
 
-// --- 5. 冷却与自动草稿上限保持 ---
+// --- 5. 生产路径：taskEngine 必须调用 verdictFromSubmission，lms 未确认不得 succeeded ---
+const submitBody = block(taskEngine, 'async submit(id: string)', 'reviewDetail(')
+check(
+  'taskEngine.submit 必须导入并调用 verdictFromSubmission',
+  /verdictFromSubmission/.test(taskEngine) &&
+    /verdictFromSubmission\(submission\)/.test(submitBody) &&
+    /verdict === 'submitted'/.test(submitBody)
+)
+check(
+  'taskEngine.submit 不得仅凭 result.status === succeeded 直接写 submitted',
+  !/if\s*\(\s*result\.status\s*===\s*'succeeded'\s*\)/.test(submitBody)
+)
+const lmsSubmitBody = block(lms, 'async submitText(', 'async openDraftWindow(')
+const lmsConfirmed = lmsSubmitBody.slice(lmsSubmitBody.indexOf('if (!confirmed)'))
+check(
+  'lms.submitText 未 confirmed 时必须返回 unknown',
+  lmsConfirmed.length > 0 && /status:\s*'unknown'/.test(lmsConfirmed)
+)
+check(
+  'lms.submitText 不再把「有回执号但未确认」当 succeeded',
+  !/if \(!confirmed && !receiptId\)/.test(lms)
+)
+
+// --- 6. reconcile 不得伪造 submitted ---
+const reconcileBody = block(taskEngine, 'reconcile(seenTaskIds: string[])', 'private advanceCooldowns')
+check(
+  'reconcile 不得写 submitted',
+  !/updateTaskStatus\([^)]*'submitted'/.test(reconcileBody)
+)
+check(
+  'reconcile 对 approved/submitting 记 unknown 并留人工复核',
+  /task\.status === 'approved' \|\| task\.status === 'submitting'/.test(reconcileBody) &&
+    /updateTaskStatus\(task\.id, 'unknown'/.test(reconcileBody)
+)
+check(
+  'reconcile 对未到期但不存在的任务记 unknown',
+  /dueInFuture[\s\S]{0,220}updateTaskStatus\(task\.id, 'unknown'/.test(reconcileBody)
+)
+
+// --- 7. 冷却与自动草稿上限保持 ---
 check(
   '发布后冷却可被 cooldownReady 判定',
   /export function cooldownReady/.test(autoSubmit) && /detected \+ delaySec \* 1000/.test(autoSubmit)
@@ -102,16 +179,420 @@ check(
   /if \(settings\.autoSubmitAfterConfirm\) await this\.autoSubmitPass/.test(taskEngine)
 )
 
-// --- 6. IPC 通道全链路同步 ---
+// --- 8. IPC 通道全链路同步 ---
 check('契约里必须有 tasks:approve-all', /tasksApproveAll:\s*'tasks:approve-all'/.test(contracts))
 check('AppApi 暴露 approveAllTasks', /approveAllTasks:\s*\(\)\s*=>\s*Promise<ApproveAllResult>/.test(contracts))
 check('主进程注册 tasksApproveAll', /IPC\.tasksApproveAll/.test(main))
 check('preload 暴露 tasksApproveAll', /IPC\.tasksApproveAll/.test(preload))
 
-// --- 7. UI：设置开关默认关 + LmsPage 批量确认入口与弹窗 ---
+// --- 9. UI：设置开关默认关 + LmsPage 批量确认入口与弹窗 ---
 check('设置页有作业确认与自动提交开关', /作业确认与自动提交/.test(settingsPage) && /settings\.autoSubmitAfterConfirm/.test(settingsPage))
+check('设置页展示「提交前必须由我确认」', /提交前必须由我确认/.test(settingsPage))
 check('LmsPage 有一键确认入口', /onApproveAll/.test(lmsPage) && /一键确认/.test(lmsPage))
+check('LmsPage 一键确认只在有可确认任务时显示', /approvableCount > 0 \?/.test(lmsPage))
 check('LmsPage 有确认弹窗', /modal-backdrop/.test(lmsPage) && /role="dialog"/.test(lmsPage))
+check(
+  'LmsPage 草稿面板提交按钮只在 approved 显示',
+  /task\.status === 'approved' \? \(/.test(lmsPage) &&
+    !/task\.status === 'awaiting-review' \|\| task\.status === 'approved'/.test(lmsPage)
+)
+
+// --- 10. 文档口径 ---
+check('回归文档写明 20 个未读会话 / 796 条未读消息', /20 个未读会话 \/ 796 条未读消息/.test(docs))
+check('回归文档不再写「796 条未读会话数据」', !/796 条未读会话数据/.test(docs))
+check(
+  '回归文档把确认表述归到 SettingsPage，LmsPage 为条件式一键确认（N）',
+  /SettingsPage 显示「提交前必须由我确认」/.test(docs) && /一键确认（N）/.test(docs)
+)
+
+// =====================================================================
+// 生产路径运行时断言：用 TypeScript 转译真实源文件并在 Node 里执行。
+// =====================================================================
+function transpile(rel) {
+  const source = read(rel)
+  return ts.transpileModule(source, {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true
+    },
+    fileName: resolve(root, rel)
+  }).outputText
+}
+
+function loadModule(rel, mocks = {}) {
+  const module = { exports: {} }
+  const require = (specifier) => {
+    if (Object.prototype.hasOwnProperty.call(mocks, specifier)) return mocks[specifier]
+    throw new Error(`unexpected require(${JSON.stringify(specifier)}) in ${rel}`)
+  }
+  const run = new Function('require', 'module', 'exports', '__filename', '__dirname', transpile(rel))
+  run(require, module, module.exports, resolve(root, rel), dirname(resolve(root, rel)))
+  return module.exports
+}
+
+function makeTask(overrides = {}) {
+  return {
+    id: 'task-1',
+    courseId: 1,
+    courseName: '测试课程',
+    activityId: 100,
+    title: '测试作业',
+    type: 'homework',
+    status: 'approved',
+    detectedAt: new Date().toISOString(),
+    reviewPasses: [
+      { name: '一审', status: 'passed' },
+      { name: '二校', status: 'passed' },
+      { name: '三审', status: 'passed' }
+    ],
+    artifacts: [],
+    draft: {
+      content: '正文',
+      promptExcerpt: '题干',
+      generatedAt: new Date().toISOString(),
+      origin: 'llm',
+      edits: 0
+    },
+    ...overrides
+  }
+}
+
+function makeStore(tasks, settings) {
+  const map = new Map(tasks.map((task) => [task.id, task]))
+  const audits = []
+  return {
+    map,
+    audits,
+    getSettings: () => settings,
+    listTasks: () => [...map.values()],
+    updateTaskStatus(id, status, note) {
+      const task = map.get(id)
+      if (!task) return
+      task.status = status
+      if (note !== undefined) task.note = note
+    },
+    updateTaskPayload(id, patch) {
+      const task = map.get(id)
+      if (!task) return
+      if (patch.brief !== undefined) task.brief = patch.brief
+      if (patch.draft !== undefined) task.draft = patch.draft
+      if (patch.submission !== undefined) task.submission = patch.submission
+    },
+    upsertTask(task) {
+      map.set(task.id, task)
+    },
+    audit(action, id, detail) {
+      audits.push({ action, id, detail })
+    }
+  }
+}
+
+function makeHarness({ tasks, settings, submitResult, generateResult, reviewResult }) {
+  const store = makeStore(tasks, settings)
+  const calls = { submit: 0, openDraftWindow: 0, generate: 0, reviewEdited: 0 }
+  const draftBehavior = {
+    generate: async () => {
+      calls.generate += 1
+      return generateResult ?? { draft: makeTask().draft, passes: [] }
+    },
+    reviewEdited: () => {
+      calls.reviewEdited += 1
+      return reviewResult ?? { draft: makeTask().draft, passes: [] }
+    }
+  }
+  const mocks = {
+    './draft': {
+      DraftService: class {
+        async generate() {
+          return draftBehavior.generate()
+        }
+        reviewEdited() {
+          return draftBehavior.reviewEdited()
+        }
+      }
+    },
+    './autoSubmit': loadModule('src/main/services/autoSubmit.ts'),
+    './lms': { LmsService: class {} },
+    './notifier': { Notifier: class {} },
+    './database': { Store: class {} }
+  }
+  const { TaskEngine } = loadModule('src/main/services/taskEngine.ts', mocks)
+  const lmsService = {
+    async submitText() {
+      calls.submit += 1
+      return submitResult
+    },
+    async openDraftWindow() {
+      calls.openDraftWindow += 1
+      return { filled: true, message: '已填入' }
+    }
+  }
+  const notifier = { notify() {} }
+  const engine = new TaskEngine(store, lmsService, notifier, () => settings)
+  return { engine, store, calls }
+}
+
+const baseSettings = {
+  confirmBeforeSubmit: true,
+  autoSubmitAfterConfirm: true,
+  processingDelaySec: 0
+}
+
+// --- 11. 纯函数运行时断言 ---
+const helpers = loadModule('src/main/services/autoSubmit.ts')
+check('运行时：isAllPassed 空数组必须 false', helpers.isAllPassed(makeTask({ reviewPasses: [] })) === false)
+check(
+  '运行时：isAllPassed 三条全 passed 才 true',
+  helpers.isAllPassed(makeTask()) === true
+)
+check(
+  '运行时：isAllPassed 有一条 failed 必须 false',
+  helpers.isAllPassed(
+    makeTask({
+      reviewPasses: [
+        { name: '一审', status: 'passed' },
+        { name: '二校', status: 'failed' },
+        { name: '三审', status: 'passed' }
+      ]
+    })
+  ) === false
+)
+check(
+  '运行时：verdict 无回执必须 unknown',
+  helpers.verdictFromSubmission({ status: 'succeeded', message: 'ok', attemptedAt: '' }) === 'unknown'
+)
+check(
+  '运行时：verdict 有回执必须 submitted',
+  helpers.verdictFromSubmission({ status: 'succeeded', receiptId: 'R-1', message: 'ok', attemptedAt: '' }) === 'submitted'
+)
+check(
+  '运行时：verdict failed 即使有回执也必须 unknown',
+  helpers.verdictFromSubmission({ status: 'failed', receiptId: 'R-2', message: 'bad', attemptedAt: '' }) === 'unknown'
+)
+
+// --- 12. taskEngine.submit 生产路径 ---
+{
+  const { engine, store, calls } = makeHarness({
+    tasks: [makeTask({ status: 'awaiting-review' })],
+    settings: baseSettings,
+    submitResult: { status: 'succeeded', receiptId: 'R-OK', message: 'ok' }
+  })
+  await engine.submit('task-1')
+  check('运行时：awaiting-review 不得进入提交', calls.submit === 0 && store.map.get('task-1').status === 'awaiting-review')
+}
+{
+  const { engine, store, calls } = makeHarness({
+    tasks: [makeTask({ status: 'approved' })],
+    settings: { ...baseSettings, confirmBeforeSubmit: false },
+    submitResult: { status: 'succeeded', receiptId: 'R-OK', message: 'ok' }
+  })
+  await engine.submit('task-1')
+  check('运行时：confirmBeforeSubmit=false 不得提交', calls.submit === 0 && store.map.get('task-1').status === 'approved')
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'approved' })],
+    settings: baseSettings,
+    submitResult: { status: 'succeeded', message: '接口说成功但无回执' }
+  })
+  const next = await engine.submit('task-1')
+  check(
+    '运行时：succeeded 无回执不得写 submitted',
+    next.status === 'unknown' && next.submission?.status === 'unknown'
+  )
+  check('运行时：无回执未知态 needsUser=true', next.needsUser === true)
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'approved' })],
+    settings: baseSettings,
+    submitResult: { status: 'succeeded', receiptId: 'R-OK', message: 'ok' }
+  })
+  const next = await engine.submit('task-1')
+  check(
+    '运行时：succeeded + 真实回执才写 submitted',
+    next.status === 'submitted' && next.submission?.status === 'succeeded' && next.submission?.receiptId === 'R-OK'
+  )
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'approved' })],
+    settings: baseSettings,
+    submitResult: { status: 'unknown', receiptId: 'R-UNSURE', message: '未确认' }
+  })
+  const next = await engine.submit('task-1')
+  check(
+    '运行时：lms 返回 unknown 时不得写 submitted',
+    next.status === 'unknown' && next.submission?.status === 'unknown'
+  )
+}
+{
+  const { engine, store, calls } = makeHarness({
+    tasks: [makeTask({ status: 'approved' })],
+    settings: baseSettings,
+    submitResult: { status: 'unsupported', message: '未配置接口' }
+  })
+  const next = await engine.submit('task-1')
+  check(
+    '运行时：unsupported 走人工窗口并记 unknown',
+    calls.openDraftWindow === 1 && next.status === 'submitting' && next.submission?.status === 'unknown'
+  )
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'approved' })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: '接口 500' }
+  })
+  const next = await engine.submit('task-1')
+  check(
+    '运行时：真实 failed 才记 failed',
+    next.status === 'failed' && next.submission?.status === 'failed'
+  )
+}
+
+// --- 13. approve / draftTask / saveDraft 生产路径 ---
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'awaiting-review', reviewPasses: [{ name: '一审', status: 'passed' }, { name: '二校', status: 'passed' }] })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  engine.approve('task-1')
+  check('运行时：只有两条审校不得 approve', store.map.get('task-1').status === 'awaiting-review')
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'awaiting-review' })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  engine.approve('task-1')
+  check('运行时：三条全 passed 才能 approve', store.map.get('task-1').status === 'approved')
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'collecting', draft: undefined })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' },
+    generateResult: {
+      draft: { ...makeTask().draft, origin: 'template' },
+      passes: []
+    }
+  })
+  await engine.draftTask('task-1')
+  check('运行时：空审校数组不得进 awaiting-review', store.map.get('task-1').status === 'drafting')
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'collecting', draft: undefined })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' },
+    generateResult: {
+      draft: makeTask().draft,
+      passes: [
+        { name: '一审', status: 'passed' },
+        { name: '二校', status: 'passed' },
+        { name: '三审', status: 'passed' }
+      ]
+    }
+  })
+  await engine.draftTask('task-1')
+  check('运行时：三条全 passed 才进 awaiting-review', store.map.get('task-1').status === 'awaiting-review')
+}
+{
+  const { engine, store } = makeHarness({
+    tasks: [makeTask({ status: 'drafting', draft: undefined })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' },
+    reviewResult: {
+      draft: { ...makeTask().draft, edits: 1 },
+      passes: []
+    }
+  })
+  engine.saveDraft('task-1', '改过的正文')
+  check('运行时：saveDraft 空审校数组不得进 awaiting-review', store.map.get('task-1').status === 'drafting')
+}
+
+// --- 14. reconcile 生产路径 ---
+{
+  const approved = makeTask({ id: 'approved-1', status: 'approved' })
+  const future = makeTask({ id: 'future-1', status: 'collecting', dueAt: new Date(Date.now() + 86_400_000).toISOString() })
+  const past = makeTask({ id: 'past-1', status: 'collecting', dueAt: new Date(Date.now() - 86_400_000).toISOString() })
+  const harness = makeHarness({
+    tasks: [approved, future, past],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  harness.engine.reconcile([])
+  check(
+    '运行时：reconcile 不得把 approved 任务写成 submitted',
+    harness.store.map.get('approved-1').status === 'unknown' &&
+      harness.store.map.get('approved-1').submission?.status === 'unknown'
+  )
+  check(
+    '运行时：reconcile 未到期但不可见记 unknown',
+    harness.store.map.get('future-1').status === 'unknown'
+  )
+  check(
+    '运行时：reconcile 已过期任务才归档 expired',
+    harness.store.map.get('past-1').status === 'expired'
+  )
+}
+
+// --- 15. lms.submitText 生产路径（mock fetch 与 electron） ---
+{
+  const electronMock = {
+    BrowserWindow: class {},
+    session: {
+      fromPartition: () => ({ cookies: { get: async () => [] } })
+    }
+  }
+  const storeMock = {
+    getSettings: () => ({ lmsSubmitEndpoint: '/api/activities/{activityId}/submit' }),
+    getCachedCourses: () => [],
+    getCachedProfile: () => null
+  }
+  const { LmsService } = loadModule('src/main/services/lms.ts', {
+    electron: electronMock,
+    './database': { Store: class {} }
+  })
+  const service = new LmsService(storeMock)
+  const task = makeTask()
+  const originalFetch = globalThis.fetch
+
+  async function runSubmit(postBody, detailBody, postStatus = 200) {
+    const queue = [
+      { status: postStatus, body: JSON.stringify(postBody) },
+      { status: 200, body: JSON.stringify(detailBody) }
+    ]
+    globalThis.fetch = async () => {
+      const next = queue.shift() ?? { status: 200, body: '{}' }
+      return new Response(next.body, { status: next.status, headers: { 'content-type': 'application/json' } })
+    }
+    try {
+      return await service.submitText(task, '正文')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  }
+
+  const unconfirmedWithReceipt = await runSubmit({ id: 'R-1' }, { is_submitted: false })
+  check(
+    '运行时：lms 未 confirmed 即使有回执号也返回 unknown',
+    unconfirmedWithReceipt.status === 'unknown' && unconfirmedWithReceipt.receiptId === 'R-1'
+  )
+  const confirmed = await runSubmit({ id: 'R-2' }, { is_submitted: true })
+  check(
+    '运行时：lms confirmed 才返回 succeeded',
+    confirmed.status === 'succeeded' && confirmed.receiptId === 'R-2'
+  )
+  const unconfirmedNoReceipt = await runSubmit({}, { is_submitted: false })
+  check('运行时：lms 未 confirmed 且无回执返回 unknown', unconfirmedNoReceipt.status === 'unknown')
+  const httpFailure = await runSubmit({}, {}, 500)
+  check('运行时：lms HTTP 失败返回 failed', httpFailure.status === 'failed')
+}
 
 if (failures.length) {
   console.error('autosubmit assertions FAILED:')

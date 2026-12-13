@@ -22,6 +22,7 @@ function statusLabel(task: AssignmentTask): string {
     case 'approved': return '已确认'
     case 'submitting': return '提交中'
     case 'submitted': return '已提交'
+    case 'unknown': return '结果未知'
     case 'failed': return '失败'
     case 'expired': return '已过期'
     case 'skipped': return '已跳过'
@@ -33,6 +34,7 @@ function statusClass(task: AssignmentTask): string {
   if (task.status === 'awaiting-review') return 'crimson'
   if (task.status === 'submitted') return 'jade'
   if (task.status === 'failed') return 'crimson'
+  if (task.status === 'unknown') return 'crimson'
   if (task.status === 'detected' || task.status === 'collecting' || task.status === 'reviewing') return 'gold'
   return ''
 }

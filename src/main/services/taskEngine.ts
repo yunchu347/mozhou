@@ -3,7 +3,13 @@ import { DraftService } from './draft'
 import { LmsService } from './lms'
 import { Notifier } from './notifier'
 import { Store } from './database'
-import { isApprovable, pickApprovable, pickAutoSubmittable } from './autoSubmit'
+import {
+  isAllPassed,
+  isApprovable,
+  pickApprovable,
+  pickAutoSubmittable,
+  verdictFromSubmission
+} from './autoSubmit'
 
 /**
  * TaskEngine owns only observable state transitions. It never invents review
@@ -95,22 +101,36 @@ export class TaskEngine {
     this.reconcile(result.seenTaskIds)
   }
 
+  /**
+   * 同步后对账：LMS 待办里不可见不等于已提交。只有真实回执才能写 submitted；
+   * approved/submitting 或未到期的任务消失时一律记 unknown，交人工复核。
+   */
   reconcile(seenTaskIds: string[]): void {
     const seen = new Set(seenTaskIds)
     const active = this.store.listTasks().filter((task) =>
-      !['submitted', 'skipped', 'expired', 'failed'].includes(task.status)
+      !['submitted', 'skipped', 'expired', 'failed', 'unknown'].includes(task.status)
     )
     for (const task of active) {
       if (seen.has(task.id)) continue
       const dueInFuture = Boolean(task.dueAt && Date.parse(task.dueAt) > Date.now())
-      const nextStatus = task.status === 'approved' || dueInFuture ? 'submitted' : 'expired'
-      this.store.updateTaskStatus(
-        task.id,
-        nextStatus,
-        nextStatus === 'submitted'
-          ? 'LMS 待办中已不可见，按已提交归档'
-          : 'LMS 中已不可见且已过截止时间，已自动归档'
-      )
+      if (task.status === 'approved' || task.status === 'submitting') {
+        const message = 'LMS 待办中已不可见，提交结果未知，需人工复核'
+        this.store.updateTaskPayload(task.id, {
+          submission: {
+            status: 'unknown',
+            message,
+            attemptedAt: new Date().toISOString(),
+            channel: 'lms-api'
+          }
+        })
+        this.store.updateTaskStatus(task.id, 'unknown', message)
+        continue
+      }
+      if (dueInFuture) {
+        this.store.updateTaskStatus(task.id, 'unknown', 'LMS 待办中已不可见但未到截止时间，结果未知，需人工复核')
+        continue
+      }
+      this.store.updateTaskStatus(task.id, 'expired', 'LMS 中已不可见且已过截止时间，已自动归档')
     }
   }
 
@@ -139,8 +159,13 @@ export class TaskEngine {
   approve(id: string): AssignmentTask | null {
     const task = this.store.listTasks().find((item) => item.id === id)
     if (!task) return null
-    if (task.status !== 'awaiting-review') {
-      this.store.audit('task.approve.rejected', id, `任务当前状态为 ${task.status}，不能确认提交`)
+    if (!isApprovable(task)) {
+      const passed = (task.reviewPasses ?? []).filter((pass) => pass.status === 'passed').length
+      this.store.audit(
+        'task.approve.rejected',
+        id,
+        `任务当前状态为 ${task.status}，审校 ${passed}/3 通过，不能确认提交`
+      )
       return task
     }
     this.store.updateTaskStatus(id, 'approved', '用户已在墨舟中确认，进入提交流程')
@@ -178,7 +203,7 @@ export class TaskEngine {
     this.store.updateTaskStatus(id, 'drafting', '正在生成草稿')
     try {
       const { draft, passes } = await this.drafts.generate(task)
-      const allPassed = passes.every((pass) => pass.status === 'passed')
+      const allPassed = isAllPassed({ ...task, reviewPasses: passes })
       this.store.updateTaskPayload(id, { draft })
       this.store.upsertTask({
         ...task,
@@ -205,7 +230,7 @@ export class TaskEngine {
     if (!task) return null
     if (['submitted', 'submitting'].includes(task.status)) return task
     const { draft, passes } = this.drafts.reviewEdited(task, content)
-    const allPassed = passes.every((pass) => pass.status === 'passed')
+    const allPassed = isAllPassed({ ...task, reviewPasses: passes })
     this.store.upsertTask({
       ...task,
       status: allPassed ? 'awaiting-review' : 'drafting',
@@ -219,13 +244,22 @@ export class TaskEngine {
   }
 
   /**
-   * 提交。三档：接口通道成功才算 submitted；接口未配置则开人工窗口并记 unknown；
-   * 接口失败记 failed。任何一档都不写假回执。
+   * 提交。硬闸：只有 approved 且 confirmBeforeSubmit=true 才放行。
+   * 接口结果必须经 verdictFromSubmission 复核：只有 succeeded + 真实回执才写
+   * submitted，其余一律 unknown/failed，绝不伪造。
    */
   async submit(id: string): Promise<AssignmentTask | null> {
     const task = this.store.listTasks().find((item) => item.id === id)
     if (!task) return null
-    if (task.status !== 'approved' && task.status !== 'awaiting-review') return task
+    const settings = this.getSettings()
+    if (task.status !== 'approved' || settings.confirmBeforeSubmit !== true) {
+      this.store.audit(
+        'task.submit.rejected',
+        id,
+        `任务状态为 ${task.status}，confirmBeforeSubmit=${settings.confirmBeforeSubmit}，不允许提交`
+      )
+      return task
+    }
     const content = task.draft?.content?.trim()
     if (!content) {
       this.store.updateTaskStatus(id, 'failed', '没有草稿正文，不能提交')
@@ -240,27 +274,9 @@ export class TaskEngine {
       .submitText(task, content)
       .catch((error: unknown) => ({
         status: 'failed' as const,
+        receiptId: undefined,
         message: `提交异常：${error instanceof Error ? error.message : String(error)}`
       }))
-
-    if (result.status === 'succeeded') {
-      const next = {
-        ...task,
-        status: 'submitted' as const,
-        note: result.message,
-        submission: {
-          status: 'succeeded' as const,
-          receiptId: result.receiptId,
-          message: result.message,
-          attemptedAt,
-          channel: 'lms-api'
-        }
-      }
-      this.store.upsertTask(next)
-      this.store.audit('task.submit', id, `接口提交成功 回执=${result.receiptId ?? '无'}`)
-      this.notifier.notify('墨舟 · 已提交', `${task.courseName} · ${task.title} 已提交`, 'assignment', 'lms')
-      return next
-    }
 
     if (result.status === 'unsupported') {
       const opened = await this.lms.openDraftWindow(task, content).catch(() => ({ filled: false, message: '打开窗口失败' }))
@@ -283,19 +299,56 @@ export class TaskEngine {
       return next
     }
 
+    const submission = {
+      status:
+        result.status === 'succeeded'
+          ? ('succeeded' as const)
+          : result.status === 'unknown'
+            ? ('unknown' as const)
+            : ('failed' as const),
+      receiptId: result.receiptId,
+      message: result.message,
+      attemptedAt,
+      channel: 'lms-api'
+    }
+
+    const verdict = verdictFromSubmission(submission)
+    if (verdict === 'submitted') {
+      const next = {
+        ...task,
+        status: 'submitted' as const,
+        note: result.message,
+        needsUser: false,
+        submission
+      }
+      this.store.upsertTask(next)
+      this.store.audit('task.submit', id, `接口提交成功 回执=${submission.receiptId ?? '无'}`)
+      this.notifier.notify('墨舟 · 已提交', `${task.courseName} · ${task.title} 已提交`, 'assignment', 'lms')
+      return next
+    }
+
+    // lms 说 succeeded 但没有真实回执时，落库记录也必须是 unknown，不能留 succeeded。
+    const resolvedSubmission =
+      submission.status === 'succeeded'
+        ? { ...submission, status: 'unknown' as const }
+        : submission
+
+    if (resolvedSubmission.status === 'failed') {
+      const next = { ...task, status: 'failed' as const, note: result.message, submission: resolvedSubmission }
+      this.store.upsertTask(next)
+      this.store.audit('task.submit.failed', id, result.message)
+      return next
+    }
+
     const next = {
       ...task,
-      status: 'failed' as const,
+      status: 'unknown' as const,
       note: result.message,
-      submission: {
-        status: 'failed' as const,
-        message: result.message,
-        attemptedAt,
-        channel: 'lms-api'
-      }
+      needsUser: true,
+      submission: resolvedSubmission
     }
     this.store.upsertTask(next)
-    this.store.audit('task.submit.failed', id, result.message)
+    this.store.audit('task.submit.unknown', id, result.message)
     return next
   }
 

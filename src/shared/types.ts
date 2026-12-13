@@ -80,6 +80,7 @@ export type AssignmentStatus =
   | 'approved'
   | 'submitting'
   | 'submitted'
+  | 'unknown'
   | 'failed'
   | 'expired'
   | 'skipped'

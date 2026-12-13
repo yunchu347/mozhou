@@ -261,12 +261,12 @@ export class LmsService {
 
   /**
    * 走接口提交。只有拿到 2xx 且能读出提交标记才算 succeeded；
-   * 任何不确定都返回 failed，绝不当成功。
+   * 提交标记复核不通过时一律返回 unknown，绝不把「有回执号」当成成功。
    */
   async submitText(
     task: AssignmentTask,
     content: string
-  ): Promise<{ status: 'succeeded' | 'failed' | 'unsupported'; receiptId?: string; message: string }> {
+  ): Promise<{ status: 'succeeded' | 'failed' | 'unsupported' | 'unknown'; receiptId?: string; message: string }> {
     const template = (this.store.getSettings().lmsSubmitEndpoint || '').trim()
     if (!template) {
       return { status: 'unsupported', message: '未配置 LMS 提交接口，只能走人工确认通道' }
@@ -308,13 +308,19 @@ export class LmsService {
     // 复核：再读一次活动详情，确认真的变成已提交
     const detail = await getJsonRetry(`/api/activities/${task.activityId}`).catch(() => null)
     const confirmed = detail?.status === 200 && isSubmitted((detail.body ?? {}) as Record<string, unknown>)
-    if (!confirmed && !receiptId) {
-      return { status: 'failed', message: '接口返回成功但没有提交标记，未确认为已提交，请人工核对' }
+    if (!confirmed) {
+      return {
+        status: 'unknown',
+        receiptId,
+        message: receiptId
+          ? '接口返回成功并带回执号，但活动详情未显示已提交，结果未知，请人工核对'
+          : '接口返回成功但没有提交标记，未确认为已提交，请人工核对'
+      }
     }
     return {
       status: 'succeeded',
       receiptId,
-      message: confirmed ? '接口提交成功，活动详情已显示已提交' : '接口返回成功并带回执号，未能复核提交标记'
+      message: '接口提交成功，活动详情已显示已提交'
     }
   }
 
