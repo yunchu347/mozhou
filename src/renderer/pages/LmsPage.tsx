@@ -18,6 +18,7 @@ function statusLabel(task: AssignmentTask): string {
     approved: '已确认',
     submitting: '提交中',
     submitted: '已提交',
+    unknown: '结果未知',
     failed: '失败',
     expired: '已过期',
     skipped: '已跳过'
@@ -102,7 +103,7 @@ export function LmsPage({
           </div>
         </div>
         <div className="header-actions">
-          {awaiting.length ? (
+          {approvableCount > 0 ? (
             <button
               className="btn btn-ghost"
               disabled={Boolean(busy) || approvableCount === 0}
@@ -194,7 +195,7 @@ export function LmsPage({
                             >
                               {busy === '保存并审校' ? '审校中…' : '保存并审校'}
                             </button>
-                            {task.status === 'awaiting-review' || task.status === 'approved' ? (
+                            {task.status === 'approved' ? (
                               <button
                                 className="btn btn-mini btn-jade"
                                 disabled={Boolean(busy)}
