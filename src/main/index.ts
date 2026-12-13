@@ -26,6 +26,7 @@ import {
   validateEhallFormRequest,
   validateEhallSubmitPayload,
   validateHistoryQuery,
+  validatePdfPath,
   validatePlatformOnly,
   validateSearchQuery,
   validateSendMessage,
@@ -53,6 +54,7 @@ import { TrayService } from './services/tray'
 import { HardwareService } from './services/hardware'
 import { LlbotSupervisor } from './services/llbot'
 import { BackupService } from './services/backup'
+import { disposePdf, listPdfs, openPdf, pickPdf } from './services/pdf'
 import { ensureLogsDir, getLogsPath, logError, logInfo, logWarn, redact } from './services/logger'
 import { MozhouError } from './services/errors'
 
@@ -618,6 +620,10 @@ function registerIpc(): void {
   registerHandler(IPC.llbotOpenWebui, noInput, () => llbot.openWebUi())
   registerHandler(IPC.hardwareInfo, noInput, () => hardware.detect())
   registerHandler(IPC.performanceStats, noInput, () => messages.workerStats())
+
+  registerHandler(IPC.pdfList, noInput, () => listPdfs())
+  registerHandler(IPC.pdfOpen, validatePdfPath, (path) => openPdf(path))
+  registerHandler(IPC.pdfPick, noInput, () => pickPdf(mainWindow))
 }
 
 app.whenReady().then(async () => {
@@ -713,5 +719,6 @@ app.on('before-quit', () => {
   void llbot?.dispose()
   ehallForm?.dispose()
   trayService?.destroy()
+  disposePdf()
   store?.close()
 })

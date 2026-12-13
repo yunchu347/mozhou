@@ -10,6 +10,8 @@ import type {
   LmsSyncResult,
   MessageItem,
   NotificationItem,
+  PdfListResult,
+  PdfOpenResult,
   UserProfile
 } from './types'
 import type {
@@ -116,7 +118,11 @@ export const IPC = {
   llbotStop: 'llbot:stop',
   llbotOpenWebui: 'llbot:open-webui',
   hardwareInfo: 'hardware:info',
-  performanceStats: 'performance:stats'
+  performanceStats: 'performance:stats',
+
+  pdfList: 'pdf:list',
+  pdfOpen: 'pdf:open',
+  pdfPick: 'pdf:pick'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
@@ -327,4 +333,8 @@ export interface AppApi {
   openLlbotWebui: () => Promise<string>
   getHardwareInfo: () => Promise<HardwareInfo>
   getPerformanceStats: () => Promise<WorkerStats>
+
+  listPdfs: () => Promise<PdfListResult>
+  openPdf: (path: string) => Promise<PdfOpenResult>
+  pickPdf: () => Promise<PdfOpenResult>
 }

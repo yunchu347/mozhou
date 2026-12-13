@@ -14,6 +14,7 @@ export type AppPage =
   | 'notifications'
   | 'motion'
   | 'audit'
+  | 'pdf'
   | 'settings'
   | 'web'
 
@@ -267,4 +268,25 @@ export interface WebTarget {
   title: string
   tileName?: string
   fallbackUrl?: string
+}
+
+/** 下载目录内一个可阅读的 PDF 条目。 */
+export interface PdfEntry {
+  path: string
+  name: string
+  size: number
+  modifiedAt: string
+}
+
+/** `pdf:list` 返回：可读 PDF 与生效的根目录（供 UI 提示"在哪里找文件"）。 */
+export interface PdfListResult {
+  items: PdfEntry[]
+  roots: string[]
+}
+
+/** `pdf:open` / `pdf:pick` 返回。opened=false 表示被取消或未打开。 */
+export interface PdfOpenResult {
+  opened: boolean
+  path?: string
+  reason?: string
 }

@@ -25,6 +25,8 @@ import type {
   LmsSyncResult,
   MessageItem,
   NotificationItem,
+  PdfListResult,
+  PdfOpenResult,
   UserProfile
 } from '../shared/types'
 import type {
@@ -165,7 +167,11 @@ const api: AppApi = {
   stopLlbot: (): Promise<LlbotStatus> => invoke(IPC.llbotStop),
   openLlbotWebui: (): Promise<string> => invoke(IPC.llbotOpenWebui),
   getHardwareInfo: (): Promise<HardwareInfo> => invoke(IPC.hardwareInfo),
-  getPerformanceStats: (): Promise<WorkerStats> => invoke(IPC.performanceStats)
+  getPerformanceStats: (): Promise<WorkerStats> => invoke(IPC.performanceStats),
+
+  listPdfs: (): Promise<PdfListResult> => invoke(IPC.pdfList),
+  openPdf: (path: string): Promise<PdfOpenResult> => invoke(IPC.pdfOpen, path),
+  pickPdf: (): Promise<PdfOpenResult> => invoke(IPC.pdfPick)
 }
 
 contextBridge.exposeInMainWorld('mozhou', api)

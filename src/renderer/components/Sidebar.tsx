@@ -33,6 +33,7 @@ export function Sidebar({
     { id: 'timetable', label: '我的课表', icon: 'calendar' },
     { id: 'records', label: '学业档案', icon: 'star' },
     { id: 'cnki', label: '知网与图书馆', icon: 'library' },
+    { id: 'pdf', label: 'PDF 阅读', icon: 'document' },
     { id: 'campus', label: '校园网', icon: 'cloud' },
     { id: 'messages', label: '消息中心', icon: 'chat', badge: messages },
     { id: 'notifications', label: '提醒中心', icon: 'alert', badge: unread },

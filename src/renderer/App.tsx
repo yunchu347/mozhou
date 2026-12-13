@@ -29,6 +29,7 @@ import { NotificationsPage } from './pages/NotificationsPage'
 import { MotionLabPage } from './pages/MotionLabPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AuditPage } from './pages/AuditPage'
+import { PdfReaderPage } from './pages/PdfReaderPage'
 import { WebWorkspace } from './pages/WebWorkspace'
 import { Onboarding } from './pages/Onboarding'
 
@@ -366,6 +367,7 @@ export default function App() {
                 />
               ) : null}
               {page === 'cnki' ? <CnkiPage bootstrap={bootstrap} onOpenWorkspace={(target) => openWorkspace(target, 'cnki')} /> : null}
+              {page === 'pdf' ? <PdfReaderPage onError={(message) => showNotice(message, 'error')} /> : null}
               {page === 'campus' ? <CampusPage bootstrap={bootstrap} onReconnect={() => void reconnect()} reconnecting={reconnecting} /> : null}
               {page === 'messages' ? <MessagesPage bootstrap={bootstrap} onOpenSettings={() => setPage('settings')} /> : null}
               {page === 'notifications' ? (
