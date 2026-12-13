@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import type { PdfEntry, PdfListResult, PdfOpenResult } from '../../shared/types'
 import { logWarn } from './logger'
 import { isAllowedPdfPath, isOversizedPdf, isPdfPath, MAX_PDF_BYTES } from '../security'
@@ -109,8 +110,8 @@ function isInternalPdfUrl(url: string, allowedFile: string): boolean {
   try {
     const parsed = new URL(url)
     if (parsed.protocol !== 'file:') return false
-    // 解码 file:// URL 后与本窗口允许的 PDF 真实路径比较。
-    const decoded = decodeURIComponent(parsed.pathname).replace(/^\//, '').replace(/\//g, '\\')
+    // 用标准库解码 file:// URL，空格与特殊字符不会被手工拼接弄错。
+    const decoded = fileURLToPath(parsed)
     return resolve(decoded).toLowerCase() === resolve(allowedFile).toLowerCase()
   } catch {
     return false
@@ -181,7 +182,7 @@ export function openPdf(target: string): PdfOpenResult {
     }
   })
 
-  const fileUrl = 'file://' + normalized.replace(/\\/g, '/').replace(/#/g, '%23').replace(/\?/g, '%3F')
+  const fileUrl = pathToFileURL(normalized).toString()
   void win.loadURL(fileUrl)
   return { opened: true, path: normalized }
 }

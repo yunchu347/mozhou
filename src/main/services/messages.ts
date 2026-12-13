@@ -63,6 +63,7 @@ export class MessageService {
   private bridgeContext: BridgeContext
   private timer: NodeJS.Timeout | undefined
   private syncing: Promise<MessageSyncResult> | undefined
+  private readonly lastSyncStartedAt = new Map<ChatPlatform, number>()
   private disposed = false
 
   constructor(
@@ -122,12 +123,29 @@ export class MessageService {
 
   private schedule(): void {
     if (this.disposed) return
-    const seconds = Math.max(10, Math.min(3600, Number(this.getSettings().messageSyncIntervalSec) || 20))
+    const now = Date.now()
+    let delayMs = Number.POSITIVE_INFINITY
+    for (const adapter of this.adapters.values()) {
+      const intervalMs = this.intervalSecFor(adapter) * 1000
+      const last = this.lastSyncStartedAt.get(adapter.platform) ?? 0
+      delayMs = Math.min(delayMs, Math.max(0, last + intervalMs - now))
+    }
+    if (!Number.isFinite(delayMs)) delayMs = 20_000
     this.timer = setTimeout(() => {
-      void this.syncNow()
+      void this.runSync(false)
         .catch(() => undefined)
         .finally(() => this.schedule())
-    }, seconds * 1000)
+    }, Math.max(1000, delayMs))
+  }
+
+  /** 每个桥接可以有自己的节奏；Telegram 用 telegramPollIntervalSec，其余用全局设置。 */
+  private intervalSecFor(adapter: MessageBridge): number {
+    const preferred = adapter.syncIntervalSec?.()
+    if (preferred !== undefined && Number.isFinite(preferred)) {
+      return Math.max(5, Math.min(3600, Math.round(preferred)))
+    }
+    const raw = Number(this.getSettings().messageSyncIntervalSec)
+    return Math.max(10, Math.min(3600, Number.isFinite(raw) ? Math.round(raw) : 20))
   }
 
   listThreads(platform?: ChatPlatform, query = ''): MessageThreadView[] {
@@ -183,20 +201,30 @@ export class MessageService {
   }
 
   async syncNow(): Promise<MessageSyncResult> {
+    return this.runSync(true)
+  }
+
+  private runSync(force: boolean): Promise<MessageSyncResult> {
     if (this.syncing) return this.syncing
-    this.syncing = this.performSync().finally(() => {
+    this.syncing = this.performSync(force).finally(() => {
       this.syncing = undefined
     })
     return this.syncing
   }
 
-  private async performSync(): Promise<MessageSyncResult> {
+  private async performSync(force: boolean): Promise<MessageSyncResult> {
     const errors: string[] = []
     let totalThreads = 0
     let totalMessages = 0
-    const active = Array.from(this.adapters.values())
+    const now = Date.now()
+    const active = Array.from(this.adapters.values()).filter((adapter) => {
+      if (force) return true
+      const last = this.lastSyncStartedAt.get(adapter.platform) ?? 0
+      return now - last >= this.intervalSecFor(adapter) * 1000
+    })
 
     const syncOne = async (adapter: MessageBridge): Promise<void> => {
+      this.lastSyncStartedAt.set(adapter.platform, Date.now())
       try {
         const snapshot = await adapter.sync()
         const persisted = this.persist(snapshot)

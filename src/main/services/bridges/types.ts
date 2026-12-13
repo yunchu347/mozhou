@@ -34,6 +34,8 @@ export interface MessageBridge {
   readonly bridgeId: string
   readonly read: boolean
   readonly write: boolean
+  /** 该桥接偏好的自动同步节奏（秒）；未实现时用全局 messageSyncIntervalSec。 */
+  syncIntervalSec?(): number
   sync(): Promise<BridgeSnapshot>
   status(): Promise<BridgeStatus>
   sendText?(thread: MessageThread, text: string): Promise<ChatMessage>
