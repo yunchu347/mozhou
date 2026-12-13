@@ -79,6 +79,29 @@ type AppResult<T> =
 | `settings:update` | `Partial<AppSettings>` | `AppSettings` | 20s | 只允许白名单键；提交确认强制为 true |
 | `captcha:status` | 无 | `{available,message}` | 20s | 检测 ddddocr sidecar |
 | `captcha:solve` | `string` | `CaptchaResult` | 25s | 传入 base64 图片，返回识别文本 |
+| `app:download-update` | 无 | `UpdateProgress` | 20s | 下载已发现的更新包 |
+| `app:install-update` | 无 | `string` | 20s | 安装已下载的更新包并返回结果 |
+| `app:update-progress` | 无 | `UpdateProgress` | 20s | 查询当前更新下载/安装进度 |
+| `audit:list` | 查询条件 | `AuditLogPage` | 20s | 分页查询本机操作记录 |
+| `app:diagnostics` | 无 | `DiagnosticsSnapshot` | 20s | 读取运行快照与脱敏日志摘要 |
+| `app:export-diagnostics` | 无 | `{ path: string }` | 20s | 导出诊断包到用户数据目录 |
+| `backup:list` | 无 | `BackupEntry[]` | 20s | 列出本地数据库备份 |
+| `backup:create` | 无 | `BackupEntry` | 20s | 立即创建数据库备份 |
+| `backup:restore` | `string` | `{ restored: boolean }` | 20s | 恢复指定备份并在完成后重启 |
+| `tasks:approve-all` | 无 | `ApproveAllResult` | 20s | 批量确认所有待审且三审全过的作业 |
+| `tasks:draft` | `string` | `AssignmentTask \| null` | 60s | 为指定任务生成草稿并执行三审三校 |
+| `tasks:save-draft` | `{ id, text }` | `AssignmentTask \| null` | 20s | 保存用户修订后的作业草稿 |
+| `tasks:submit` | `string` | `AssignmentTask \| null` | 60s | 提交已确认任务并复核回执 |
+| `messages:search` | `{ query, platform?, threadId?, limit? }` | `MessageSearchHit[]` | 20s | 跨桥接消息全文检索 |
+| `llbot:status` | 无 | `LlbotStatus` | 10s | 读取 LLBot 运行状态 |
+| `llbot:start` | 无 | `LlbotStatus` | 30s | 启动 LLBot |
+| `llbot:stop` | 无 | `LlbotStatus` | 30s | 停止 LLBot |
+| `llbot:open-webui` | 无 | `string` | 20s | 打开 LLBot WebUI |
+| `hardware:info` | 无 | `HardwareInfo` | 20s | 读取 CPU / GPU / NPU 与线程信息 |
+| `performance:stats` | 无 | `PerformanceStats` | 20s | 读取性能统计 |
+| `pdf:list` | 无 | `PdfListResult` | 20s | 列出下载目录中的可读 PDF |
+| `pdf:open` | `string` | `PdfOpenResult` | 20s | 在应用内只读窗口打开 PDF |
+| `pdf:pick` | 无 | `PdfOpenResult` | 20s | 通过文件对话框选择并打开 PDF |
 
 ## 安全边界
 

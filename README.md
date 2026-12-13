@@ -15,6 +15,14 @@
 ![设置](docs/screenshots/settings.png)
 
 
+## 1.11.0 版本概览
+
+- 消息桥接：新增 Telegram Bot API 真实适配器（long polling）：设置页可保存 Bot Token（DPAPI 加密，不进设置 JSON），消息中心可同步会话、查看历史并按能力发送；无 Token 或网络失败只影响 Telegram，不影响 QQ / 微信。
+- 作业确认闸：作业自动检测、冷却、草稿、三审三校链路保持不变；进入待审时用 Windows 通知提醒，可一键/批量确认；可选「确认后自动提交」默认关闭，提交后必须复核回执，未复核成功一律记 unknown。
+- PDF 应用内阅读：侧栏新增 PDF 阅读页，列出下载目录中的 PDF，点击用应用内只读窗口打开；只允许 `.pdf`、限定下载目录、单文件上限 100MB，拒绝路径穿越与任意导航。
+- 文档与检查：`docs/IPC.md` 随实现补齐；新增 `check-telegram.mjs`、`check-autosubmit.mjs`、`check-pdf.mjs` 接入 `pnpm test`。
+- 仍待完成：飞书 / 钉钉 / 邮件桥接、附件与视频作业自动提交、PDF 批注和全文检索。
+
 ## 1.10.2 版本概览
 
 - 数据导出：课表导出 `.ics` / `.csv`，成绩、考试、费用、借阅分别导出 CSV；ICS 按学期开学日逐周展开，CSV 带 BOM 可直接用 Excel 打开。
