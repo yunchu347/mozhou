@@ -7,6 +7,7 @@ export type AppPage =
   | 'ehall-apply'
   | 'lms'
   | 'timetable'
+  | 'records'
   | 'cnki'
   | 'campus'
   | 'messages'
@@ -219,6 +220,8 @@ export interface AppSettings {
   startMinimized: boolean
   closeToTray: boolean
   semesterStartDate: string
+  /** 作息时间覆盖，每行一节，如 1=08:30-09:10；留空用内置安医大作习表 */
+  sectionTimes: string
   llbotAutoStart: boolean
   llbotExecutablePath: string
   llbotWebUiUrl: string

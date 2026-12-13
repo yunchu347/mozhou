@@ -16,7 +16,7 @@ import { logWarn } from './logger'
 import { assertCredentialHost, isAllowedCredentialUrl } from '../security'
 
 const JWGL_BASE = 'https://jwgl.ahmu.edu.cn'
-const LOGIN_URL = `${JWGL_BASE}/eams/login.action`
+const LOGIN_URL = `${JWGL_BASE}/eams/loginExt.action`
 const COURSE_PAGE = `${JWGL_BASE}/eams/courseTableForStd.action`
 const COURSE_TABLE = `${JWGL_BASE}/eams/courseTableForStd!courseTable.action`
 const MAX_SECTIONS = 12

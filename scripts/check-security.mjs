@@ -21,6 +21,9 @@ const security = read('src/main/security.ts')
 const backup = read('src/main/services/backup.ts')
 const jwgl = read('src/main/services/jwgl.ts')
 const ehall = read('src/main/services/ehallForm.ts')
+const session = read('src/main/services/browserSession.ts')
+const fees = read('src/main/services/fees.ts')
+const library = read('src/main/services/library.ts')
 const llbot = read('src/main/services/llbot.ts')
 const css = read('src/renderer/styles.css')
 
@@ -30,11 +33,15 @@ check('主窗口不得开 nodeIntegration', /nodeIntegration:\s*false/.test(main
 check('WebView attach 必须禁 preload', /will-attach-webview[\s\S]{0,400}delete webPreferences\.preload/.test(main))
 
 // --- hidden windows hardened ---
-for (const [name, source] of [['ehallForm', ehall], ['jwgl', jwgl]]) {
+for (const [name, source] of [['ehallForm', ehall], ['jwgl', jwgl], ['browserSession', session]]) {
   check(`${name} 隐藏窗口需拒绝开窗`, /setWindowOpenHandler\(\(\)\s*=>\s*\(\{\s*action:\s*'deny'\s*\}\)\)/.test(source))
   check(`${name} 隐藏窗口需拦截导航`, /will-navigate/.test(source) && /will-redirect/.test(source))
   check(`${name} 填凭据前需校验主机`, /assertCredentialHost/.test(source))
 }
+for (const [name, source] of [['fees', fees], ['library', library]]) {
+  check(`${name} 必须复用 browserSession`, /from '\.\/browserSession'/.test(source))
+}
+check('隐藏会话 URL 白名单必须覆盖图书馆 SSO', /isAllowedSessionUrl/.test(security) && /sso\.ahmu\.edu\.cn/.test(security))
 
 // --- IPC sender guard ---
 check('IPC 发送方校验必须用 file 协议', /protocol !== 'file:'/.test(register))

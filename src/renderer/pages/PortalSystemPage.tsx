@@ -1,13 +1,16 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { PortalEntry, WebTarget } from '../../shared/types'
 import { AppIcon, type IconName } from '../icons'
+
+type RecordAdapter = 'grades' | 'exams' | 'fees' | 'loans'
 
 interface SystemAction {
   title: string
   description: string
   icon: IconName
-  dataState: 'live' | 'shell' | 'planned'
+  dataState: 'live' | 'ready' | 'shell' | 'planned'
   actionId?: 'jwgl.timetable'
+  adapter?: RecordAdapter
 }
 
 interface SystemDetail {
@@ -21,7 +24,7 @@ const DETAILS: Record<string, SystemDetail> = {
     summary: '学费、住宿费、报销、票据和财务查询都在墨舟内处理。',
     facts: [['主要业务', '缴费与报销'], ['数据来源', '智慧财务平台'], ['当前状态', '原生入口已接入']],
     actions: [
-      { title: '待缴费用', description: '查看本学期学费、住宿费和补缴记录', icon: 'wallet', dataState: 'shell' },
+      { title: '待缴费用', description: '查看本学期学费、住宿费和补缴记录', icon: 'wallet', dataState: 'ready', adapter: 'fees' },
       { title: '报销进度', description: '查看报销单流转、退回原因和到账状态', icon: 'document', dataState: 'shell' },
       { title: '电子票据', description: '查看、下载和核验学费与报销票据', icon: 'library', dataState: 'shell' }
     ]
@@ -31,8 +34,8 @@ const DETAILS: Record<string, SystemDetail> = {
     facts: [['主要业务', '教务教学'], ['数据来源', '教务系统'], ['当前状态', '课表与考试原生接入']],
     actions: [
       { title: '本周课表', description: '按周查看课程、教室和调课变化', icon: 'calendar', dataState: 'live', actionId: 'jwgl.timetable' },
-      { title: '成绩查询', description: '按学期查看课程成绩和绩点', icon: 'star', dataState: 'shell' },
-      { title: '考试安排', description: '查看考试时间、地点和座位号', icon: 'clock', dataState: 'shell' },
+      { title: '成绩查询', description: '按学期查看课程成绩和绩点', icon: 'star', dataState: 'ready', adapter: 'grades' },
+      { title: '考试安排', description: '查看考试时间、地点和座位号', icon: 'clock', dataState: 'ready', adapter: 'exams' },
       { title: '选课中心', description: '查看选课轮次、余量和已选课程', icon: 'book', dataState: 'planned' }
     ]
   },
@@ -87,7 +90,7 @@ const DETAILS: Record<string, SystemDetail> = {
     facts: [['主要业务', '图书文献'], ['数据来源', '图书馆服务平台'], ['当前状态', '原生入口已接入']],
     actions: [
       { title: '馆藏检索', description: '检索纸本图书、期刊和馆藏位置', icon: 'search', dataState: 'shell' },
-      { title: '我的借阅', description: '查看借阅、续借和到期提醒', icon: 'book', dataState: 'shell' },
+      { title: '我的借阅', description: '查看借阅、续借和到期提醒', icon: 'book', dataState: 'ready', adapter: 'loans' },
       { title: '数据库', description: '浏览中外文数据库和试用资源', icon: 'library', dataState: 'shell' }
     ]
   },
@@ -223,11 +226,13 @@ export function PortalSystemPage({
   entry,
   onBack,
   onOpenTimetable,
+  onOpenRecords,
   onOpenWorkspace
 }: {
   entry: PortalEntry
   onBack: () => void
   onOpenTimetable: () => void
+  onOpenRecords: (tab: RecordAdapter) => void
   onOpenWorkspace: (target: WebTarget) => void
 }) {
   const detail = DETAILS[entry.id] ?? {
@@ -238,13 +243,39 @@ export function PortalSystemPage({
     ]
   }
   const [activeAction, setActiveAction] = useState<SystemAction | null>(null)
+  const [recordStates, setRecordStates] = useState<Partial<Record<RecordAdapter, string>>>({})
 
+  // 只读缓存状态：有缓存显示“已接通”，适配器就绪但没数据时显示“适配器就绪”。
+  useEffect(() => {
+    let alive = true
+    void Promise.all([
+      window.mozhou.getGrades().then((snapshot) => ['grades', snapshot.state] as const).catch(() => null),
+      window.mozhou.getExams().then((snapshot) => ['exams', snapshot.state] as const).catch(() => null),
+      window.mozhou.getFees().then((snapshot) => ['fees', snapshot.state] as const).catch(() => null),
+      window.mozhou.getLoans().then((snapshot) => ['loans', snapshot.state] as const).catch(() => null)
+    ]).then((pairs) => {
+      if (!alive) return
+      const next: Partial<Record<RecordAdapter, string>> = {}
+      for (const pair of pairs) if (pair) next[pair[0]] = pair[1]
+      setRecordStates(next)
+    })
+    return () => { alive = false }
+  }, [])
+
+  const stateOf = (action: SystemAction): SystemAction['dataState'] => {
+    if (!action.adapter) return action.dataState
+    return recordStates[action.adapter] === 'ok' ? 'live' : 'ready'
+  }
   const stateLabel = (state: SystemAction['dataState']): string =>
-    state === 'live' ? '已接通' : state === 'shell' ? '界面就绪' : '接入中'
+    state === 'live' ? '已接通' : state === 'ready' ? '适配器就绪' : state === 'shell' ? '界面就绪' : '接入中'
   const stateClass = (state: SystemAction['dataState']): string =>
-    state === 'live' ? 'jade' : state === 'shell' ? 'gold' : 'stone'
+    state === 'live' ? 'jade' : state === 'ready' ? 'gold' : state === 'shell' ? 'gold' : 'stone'
   const openAction = (action: SystemAction) => {
-    if (action.dataState === 'live' && action.actionId === 'jwgl.timetable') {
+    if (action.adapter) {
+      onOpenRecords(action.adapter)
+      return
+    }
+    if (action.actionId === 'jwgl.timetable') {
       onOpenTimetable()
       return
     }
@@ -257,6 +288,8 @@ export function PortalSystemPage({
       })
     }
   }
+
+  const liveState = activeAction ? stateOf(activeAction) : null
 
   return (
     <div className="portal-system-page">
@@ -296,7 +329,7 @@ export function PortalSystemPage({
               <strong>{action.title}</strong>
               <small>{action.description}</small>
             </span>
-            <span className={`pill ${stateClass(action.dataState)}`}>{stateLabel(action.dataState)}</span>
+            <span className={`pill ${stateClass(stateOf(action))}`}>{stateLabel(stateOf(action))}</span>
           </button>
         ))}
       </div>
@@ -306,24 +339,26 @@ export function PortalSystemPage({
           <div className="detail-card-head">
             <span className="detail-card-kicker">{activeAction.title}</span>
             <span className="detail-card-rule" />
-            <span className={`pill ${stateClass(activeAction.dataState)}`}>{stateLabel(activeAction.dataState)}</span>
+            <span className={`pill ${stateClass(liveState ?? activeAction.dataState)}`}>{stateLabel(liveState ?? activeAction.dataState)}</span>
           </div>
           <p className="detail-copy">{activeAction.description}</p>
           <div className="portal-system-note">
             <AppIcon name="info" />
             <span>
-              {activeAction.dataState === 'live'
+              {liveState === 'live'
                 ? '这个功能已经接入墨舟原生数据，不会展示占位数据。'
-                : activeAction.dataState === 'shell'
-                  ? '当前先提供应用内原系统入口，不会伪造数据镜像；数据适配器接入后再显示原生内容。'
-                  : '这个功能还在接入学校接口，接入前不会展示占位数据。'}
+                : liveState === 'ready'
+                  ? '适配器已经就绪，点开后在“学业档案”里同步真实数据；登录不上时会明确提示。'
+                  : activeAction.dataState === 'shell'
+                    ? '当前先提供应用内原系统入口，不会伪造数据镜像；数据适配器接入后再显示原生内容。'
+                    : '这个功能还在接入学校接口，接入前不会展示占位数据。'}
             </span>
           </div>
-          {activeAction.dataState !== 'planned' ? (
+          {(liveState ?? activeAction.dataState) !== 'planned' ? (
             <div className="header-actions" style={{ marginTop: 14 }}>
               <button className="btn btn-jade" onClick={() => openAction(activeAction)}>
-                <AppIcon name={activeAction.dataState === 'live' ? 'calendar' : 'globe'} />
-                {activeAction.dataState === 'live' ? '打开我的课表' : '在墨舟内打开原系统'}
+                <AppIcon name={liveState === 'live' || liveState === 'ready' ? 'star' : 'globe'} />
+                {liveState === 'live' || liveState === 'ready' ? '打开学业档案' : '在墨舟内打开原系统'}
               </button>
             </div>
           ) : null}

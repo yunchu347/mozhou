@@ -21,6 +21,7 @@ import { EhallDetailPage } from './pages/EhallDetailPage'
 import { EhallApplyPage } from './pages/EhallApplyPage'
 import { LmsPage } from './pages/LmsPage'
 import { TimetablePage } from './pages/TimetablePage'
+import { RecordsPage, type RecordTab } from './pages/RecordsPage'
 import { CnkiPage } from './pages/CnkiPage'
 import { CampusPage } from './pages/CampusPage'
 import { MessagesPage } from './pages/MessagesPage'
@@ -34,6 +35,7 @@ import { Onboarding } from './pages/Onboarding'
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null)
   const [page, setPage] = useState<AppPage>('dashboard')
+  const [recordsTab, setRecordsTab] = useState<RecordTab>('grades')
   const [selectedService, setSelectedService] = useState<EhallService | null>(null)
   const [selectedPortal, setSelectedPortal] = useState<PortalEntry | null>(null)
   const [webTarget, setWebTarget] = useState<WebTarget | null>(null)
@@ -124,16 +126,17 @@ export default function App() {
       setPage('ehall')
       return
     }
-    if (entry.id === 'library') {
-      setPage('cnki')
-      return
-    }
     if (entry.id === 'lms' || entry.id === 'graduate-courses') {
       setPage('lms')
       return
     }
     setSelectedPortal(entry)
     setPage('portal-system')
+  }
+
+  const openRecords = (tab: RecordTab) => {
+    setRecordsTab(tab)
+    setPage('records')
   }
 
   const openService = (service: EhallService) => {
@@ -319,6 +322,7 @@ export default function App() {
                   entry={selectedPortal}
                   onBack={() => setPage('portal')}
                   onOpenTimetable={() => setPage('timetable')}
+                  onOpenRecords={openRecords}
                   onOpenWorkspace={(target) => openWorkspace(target, 'portal-system')}
                 />
               ) : null}
@@ -352,6 +356,15 @@ export default function App() {
                 />
               ) : null}
               {page === 'timetable' ? <TimetablePage bootstrap={bootstrap} onUpdateSettings={updateSettings} /> : null}
+              {page === 'records' ? (
+                <RecordsPage
+                  bootstrap={bootstrap}
+                  initialTab={recordsTab}
+                  onNavigateSettings={() => setPage('settings')}
+                  onOpenLibrary={() => openWorkspace({ url: 'https://findahmu.libsp.cn/', title: '图书馆 · 统一检索', fallbackUrl: 'https://tsdag.ahmu.edu.cn/' }, 'records')}
+                  onSaveCredential={saveCredential}
+                />
+              ) : null}
               {page === 'cnki' ? <CnkiPage bootstrap={bootstrap} onOpenWorkspace={(target) => openWorkspace(target, 'cnki')} /> : null}
               {page === 'campus' ? <CampusPage bootstrap={bootstrap} onReconnect={() => void reconnect()} reconnecting={reconnecting} /> : null}
               {page === 'messages' ? <MessagesPage bootstrap={bootstrap} onOpenSettings={() => setPage('settings')} /> : null}

@@ -46,6 +46,9 @@ import { MessageService } from './services/messages'
 import { UpdateService } from './services/update'
 import { EhallFormService } from './services/ehallForm'
 import { JwglService } from './services/jwgl'
+import { EamsRecordsService } from './services/eamsRecords'
+import { FeeService } from './services/fees'
+import { LibraryService } from './services/library'
 import { TrayService } from './services/tray'
 import { HardwareService } from './services/hardware'
 import { LlbotSupervisor } from './services/llbot'
@@ -78,6 +81,9 @@ let messages: MessageService
 let updates: UpdateService
 let ehallForm: EhallFormService
 let jwgl: JwglService
+let eamsRecords: EamsRecordsService
+let fees: FeeService
+let library: LibraryService
 let trayService: TrayService
 let hardware: HardwareService
 let llbot: LlbotSupervisor
@@ -569,6 +575,15 @@ function registerIpc(): void {
   registerHandler(IPC.jwglTimetable, noInput, () => jwgl.getTimetable())
   registerHandler(IPC.jwglSync, noInput, () => jwgl.sync(), { timeoutMs: 70_000 })
 
+  registerHandler(IPC.gradesGet, noInput, () => eamsRecords.getGrades())
+  registerHandler(IPC.gradesSync, noInput, () => eamsRecords.syncGrades(), { timeoutMs: 90_000 })
+  registerHandler(IPC.examsGet, noInput, () => eamsRecords.getExams())
+  registerHandler(IPC.examsSync, noInput, () => eamsRecords.syncExams(), { timeoutMs: 90_000 })
+  registerHandler(IPC.feesGet, noInput, () => fees.getFees())
+  registerHandler(IPC.feesSync, noInput, () => fees.sync(), { timeoutMs: 90_000 })
+  registerHandler(IPC.loansGet, noInput, () => library.getLoans())
+  registerHandler(IPC.loansSync, noInput, () => library.sync(), { timeoutMs: 90_000 })
+
   registerHandler(IPC.campusStatus, noInput, () => campus.status())
   registerHandler(IPC.campusProbe, noInput, () => campus.probe(true), { timeoutMs: 15_000 })
   registerHandler(IPC.campusReconnect, noInput, () => campus.reconnect(), { timeoutMs: 40_000 })
@@ -634,6 +649,9 @@ app.whenReady().then(async () => {
   updates = new UpdateService()
   ehallForm = new EhallFormService(store, vault, captcha)
   jwgl = new JwglService(store, vault, captcha)
+  eamsRecords = new EamsRecordsService(store, vault, captcha)
+  fees = new FeeService(store, vault, captcha)
+  library = new LibraryService(store, vault, captcha)
   trayService = new TrayService({
     showWindow: () => showMainWindow(),
     syncMessages: async () => {

@@ -31,6 +31,7 @@ export function Sidebar({
     { id: 'ehall', label: '办事大厅', icon: 'document' },
     { id: 'lms', label: 'LMS 学习', icon: 'book', badge: pending },
     { id: 'timetable', label: '我的课表', icon: 'calendar' },
+    { id: 'records', label: '学业档案', icon: 'star' },
     { id: 'cnki', label: '知网与图书馆', icon: 'library' },
     { id: 'campus', label: '校园网', icon: 'cloud' },
     { id: 'messages', label: '消息中心', icon: 'chat', badge: messages },

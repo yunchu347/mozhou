@@ -64,6 +64,14 @@ type AppResult<T> =
 | `messages:bridge-statuses` | 无 | `BridgeStatus[]` | 10s | 各平台连接状态、会话数、消息数和预留状态 |
 | `jwgl:timetable` | 无 | `TimetableSnapshot` | 20s | 读取缓存课表并按开学日期计算当前周 |
 | `jwgl:sync` | 无 | `TimetableSnapshot` | 70s | 登录教务系统并抓取课表，按周次展开 |
+| `grades:get` | 无 | `GradeSnapshot` | 20s | 读取成绩缓存；未同步时返回 `needs-login` |
+| `grades:sync` | 无 | `GradeSnapshot` | 90s | 登录教务读取全量历史成绩，失败保留旧缓存 |
+| `exams:get` | 无 | `ExamSnapshot` | 20s | 读取考试缓存 |
+| `exams:sync` | 无 | `ExamSnapshot` | 90s | 按学期读取考试安排，近 14 天考试写入提醒 |
+| `fees:get` | 无 | `FeeSnapshot` | 20s | 读取费用缓存；未配置凭据时返回 `needs-credential` |
+| `fees:sync` | 无 | `FeeSnapshot` | 90s | 登录统一支付平台读取待缴费用，只读不支付 |
+| `loans:get` | 无 | `LoanSnapshot` | 20s | 读取借阅缓存 |
+| `loans:sync` | 无 | `LoanSnapshot` | 90s | 复用图书馆会话读取当前借阅与历史，只读不续借 |
 | `campus:status` | 无 | `CampusStatus` | 20s | 最近一次校园网状态 |
 | `campus:probe` | 无 | `CampusStatus` | 15s | 立即执行 Dr.COM 状态探测 |
 | `campus:reconnect` | 无 | `CampusStatus` | 40s | 用加密凭据执行 Dr.COM 登录 |

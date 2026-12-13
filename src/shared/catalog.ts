@@ -95,9 +95,8 @@ export const PORTAL_ENTRIES: PortalEntry[] = [
     subtitle: '馆藏、借阅、数据库与知网入口',
     group: '学习',
     icon: 'library',
-    url: 'https://i.ahmu.edu.cn/web/guest/1',
-    mode: 'portal-tile',
-    tileName: '图书馆服务平台',
+    url: 'https://tsdag.ahmu.edu.cn/',
+    mode: 'web',
     accent: 'jade'
   },
   {

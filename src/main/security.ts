@@ -2,6 +2,8 @@ import { extname } from 'node:path'
 
 const WEBVIEW_HOSTS = [
   'ahmu.edu.cn',
+  'libsp.cn',
+  'chaoxing.com',
   'cnki.net',
   'wanfangdata.com.cn',
   'pubmed.ncbi.nlm.nih.gov'
@@ -13,7 +15,7 @@ const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024
 
 const DOWNLOAD_EXTENSIONS = new Set([
   '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
-  '.zip', '.rar', '.7z', '.txt', '.csv', '.md',
+  '.zip', '.rar', '.7z', '.txt', '.csv', '.md', '.ics',
   '.png', '.jpg', '.jpeg', '.gif', '.webp'
 ])
 
@@ -39,6 +41,28 @@ export function isAllowedWebviewUrl(raw: string): boolean {
   const url = parseHttps(raw)
   if (!url) return false
   return WEBVIEW_HOSTS.some((allowed) => hostMatches(url.hostname.toLowerCase(), allowed))
+}
+
+/**
+ * 隐藏会话要跟着学校 SSO 走：图书馆 CAS 仍是 HTTP，但只允许 sso.ahmu.edu.cn
+ * 和 10.41.16.1:8090 这两个校内地址，其他 HTTP 一律拒绝。
+ */
+export function isAllowedSessionUrl(raw: string): boolean {
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    return false
+  }
+  if (url.protocol === 'https:') {
+    return WEBVIEW_HOSTS.some((allowed) => hostMatches(url.hostname.toLowerCase(), allowed))
+  }
+  if (url.protocol === 'http:') {
+    const host = url.hostname.toLowerCase()
+    if (host === 'sso.ahmu.edu.cn') return true
+    if (host === '10.41.16.1' && url.port === '8090') return true
+  }
+  return false
 }
 
 /**

@@ -26,6 +26,14 @@ interface PortalAdapter {
 
 新增入口只注册适配器；主框架不改。长尾系统先以内置网页容器承载，再逐步替换为原生页面。
 
+## 学业档案
+
+- 四类数据：成绩、考试（教务 EAMS）、费用（统一支付平台）、借阅（图书馆 `findahmu.libsp.cn`）。
+- 全部通过 `browserSession` 的隐藏窗口复用 `persist:mozhou` 会话；凭据只从 DPAPI 库读，页面内同源请求用 cookie，不导出 cookie。
+- 快照整包写入 `portal_snapshots(kind, payload, fetched_at)`；表结构变化不需要迁移。
+- 导出在渲染层生成：课表/考试 `.ics`，其余 `.csv`；CSV 带 BOM，ICS 带 `Asia/Shanghai` 时区。
+- 适配器只读：不支付、不续借、不改学校系统数据。
+
 ## 作业流水线
 
 ```
@@ -54,7 +62,7 @@ detected → cooling (发布后 5 分钟)
 ## 数据库
 
 `%APPDATA%/Mozhou/data/mozhou.db`：
-`settings`, `tasks`, `notifications`, `messages`, `audit_logs`。
+`settings`, `tasks`, `notifications`, `messages`, `audit_logs`, `portal_snapshots`。
 
 ## 已知待接入
 

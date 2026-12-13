@@ -66,3 +66,45 @@ export function sectionLabel(section: number): string {
   const labels = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二']
   return labels[section - 1] ?? String(section)
 }
+
+export interface SectionTime {
+  start: string
+  end: string
+}
+
+/**
+ * 安医大现行作息（2026 秋核对）。第 12 节暂无权威来源，按 21:30-22:10 占位；
+ * 设置页的「作息时间」可以逐行覆盖，格式：1=08:30-09:10。
+ */
+export const SECTION_TIMES: SectionTime[] = [
+  { start: '08:30', end: '09:10' },
+  { start: '09:20', end: '10:00' },
+  { start: '10:10', end: '10:50' },
+  { start: '11:00', end: '11:40' },
+  { start: '14:00', end: '14:40' },
+  { start: '14:50', end: '15:30' },
+  { start: '15:40', end: '16:20' },
+  { start: '16:30', end: '17:10' },
+  { start: '19:00', end: '19:40' },
+  { start: '19:50', end: '20:30' },
+  { start: '20:40', end: '21:20' },
+  { start: '21:30', end: '22:10' }
+]
+
+/** 把设置里的多行文本解析成节次时间；解析失败的行直接忽略，空行用内置值。 */
+export function parseSectionTimes(raw: string | undefined | null): SectionTime[] {
+  const result = SECTION_TIMES.map((item) => ({ ...item }))
+  if (!raw) return result
+  for (const line of raw.split(/\r?\n/)) {
+    const matched = /^\s*(\d{1,2})\s*[=:：]\s*(\d{1,2}:\d{2})\s*[-~～]\s*(\d{1,2}:\d{2})\s*$/.exec(line)
+    if (!matched) continue
+    const index = Number(matched[1]) - 1
+    if (index < 0 || index >= result.length) continue
+    result[index] = { start: matched[2].padStart(5, '0'), end: matched[3].padStart(5, '0') }
+  }
+  return result
+}
+
+export function sectionTimeAt(times: SectionTime[], section: number): SectionTime | undefined {
+  return times[section - 1]
+}

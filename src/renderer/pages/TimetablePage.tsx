@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { AppSettings, BootstrapPayload } from '../../shared/types'
 import type { TimetableSnapshot } from '../../shared/timetable'
-import { isWeekActive, sectionLabel, weekDays, weekNumberFromStart } from '../../shared/timetable'
+import { isWeekActive, parseSectionTimes, sectionLabel, weekDays, weekNumberFromStart } from '../../shared/timetable'
+import { buildTimetableCsv, buildTimetableIcs } from '../../shared/exporters'
 import { AppIcon } from '../icons'
 import { DawnState } from '../components/DawnState'
 
@@ -72,6 +73,23 @@ export function TimetablePage({
     await load()
   }
 
+  const exportAs = (kind: 'ics' | 'csv') => {
+    if (!snapshot || snapshot.state !== 'ok') {
+      setMessage('先同步课表再导出')
+      return
+    }
+    const times = parseSectionTimes(bootstrap.settings.sectionTimes)
+    const content = kind === 'ics' ? buildTimetableIcs(snapshot, times) : buildTimetableCsv(snapshot, times)
+    const blob = new Blob([content], { type: kind === 'ics' ? 'text/calendar;charset=utf-8' : 'text/csv;charset=utf-8' })
+    const url = URL.createObjectURL(blob)
+    const anchor = document.createElement('a')
+    anchor.href = url
+    anchor.download = `mozhou-timetable-${new Date().toISOString().slice(0, 10)}.${kind}`
+    anchor.click()
+    URL.revokeObjectURL(url)
+    setMessage(kind === 'ics' ? '已导出课表 .ics' : '已导出课表 .csv')
+  }
+
   const weekEntries = useMemo(() => {
     if (!snapshot) return []
     return snapshot.entries.filter((entry) => isWeekActive(entry.weekMask, selectedWeek))
@@ -91,6 +109,12 @@ export function TimetablePage({
         </div>
         <div className="header-actions">
           <span className={`pill ${snapshot?.state === 'ok' ? 'jade' : 'gold'}`}>{snapshot?.state === 'ok' ? `第 ${current} 周` : '待同步'}</span>
+          <button className="btn btn-ghost" onClick={() => exportAs('ics')} disabled={snapshot?.state !== 'ok'}>
+            <AppIcon name="calendar" /> 导出 ICS
+          </button>
+          <button className="btn btn-ghost" onClick={() => exportAs('csv')} disabled={snapshot?.state !== 'ok'}>
+            <AppIcon name="document" /> 导出 CSV
+          </button>
           <button className="btn btn-jade" onClick={() => void sync()} disabled={syncing}>
             <AppIcon name="sync" /> {syncing ? '同步中…' : '同步课表'}
           </button>

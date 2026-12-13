@@ -93,6 +93,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   startMinimized: false,
   closeToTray: true,
   semesterStartDate: '',
+  sectionTimes: '',
   llbotAutoStart: true,
   llbotExecutablePath: '',
   llbotWebUiUrl: 'http://127.0.0.1:3080',
@@ -223,6 +224,11 @@ export class Store {
       CREATE TABLE IF NOT EXISTS timetable_meta (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS portal_snapshots (
+        kind TEXT PRIMARY KEY,
+        payload TEXT NOT NULL,
+        fetched_at TEXT NOT NULL
       );
     `)
     this.migrate()
@@ -381,6 +387,14 @@ export class Store {
       'INSERT OR REPLACE INTO notifications (id, title, body, kind, created_at, read, target_page) VALUES (?, ?, ?, ?, ?, 0, ?)'
     ).run(record.id, record.title, record.body, record.kind, record.createdAt, record.targetPage ?? null)
     return record
+  }
+
+  /** 同步产生的提醒只补新条目，已读状态不被重复同步冲掉。 */
+  addNotificationIfNew(record: NotificationItem): void {
+    if (!record?.id || !record.title) return
+    this.db.prepare(
+      'INSERT OR IGNORE INTO notifications (id, title, body, kind, created_at, read, target_page) VALUES (?, ?, ?, ?, ?, 0, ?)'
+    ).run(record.id, record.title, record.body, record.kind, record.createdAt, record.targetPage ?? null)
   }
 
   listNotifications(): NotificationItem[] {
@@ -689,6 +703,24 @@ export class Store {
 
   clearTimetable(): void {
     this.db.exec('DELETE FROM timetable_entries; DELETE FROM timetable_meta;')
+  }
+
+  /** 学业档案快照按类型整包存 JSON；数据形状随教务/财务/图书馆页面变化，不锁死表结构。 */
+  savePortalSnapshot<T>(kind: string, snapshot: T): void {
+    const now = new Date().toISOString()
+    this.db.prepare(
+      'INSERT OR REPLACE INTO portal_snapshots (kind, payload, fetched_at) VALUES (?, ?, ?)'
+    ).run(kind, JSON.stringify(snapshot), now)
+  }
+
+  getPortalSnapshot<T>(kind: string): T | null {
+    const row = this.db.prepare('SELECT payload FROM portal_snapshots WHERE kind = ?').get(kind) as { payload?: string } | undefined
+    if (!row?.payload) return null
+    try {
+      return JSON.parse(row.payload) as T
+    } catch {
+      return null
+    }
   }
 
   upsertChatMessage(message: ChatMessage, refreshStats = true): void {

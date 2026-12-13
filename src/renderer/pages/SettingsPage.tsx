@@ -21,6 +21,12 @@ export function SettingsPage({
   const [campusUser, setCampusUser] = useState(bootstrap.campus.account?.replace(/@.*$/, '') || '')
   const [campusPassword, setCampusPassword] = useState('')
   const [showCampusPassword, setShowCampusPassword] = useState(false)
+  const [feeUser, setFeeUser] = useState('')
+  const [feePassword, setFeePassword] = useState('')
+  const [libraryUser, setLibraryUser] = useState('')
+  const [libraryPassword, setLibraryPassword] = useState('')
+  const [feeStatus, setFeeStatus] = useState<CredentialStatus | null>(null)
+  const [libraryStatus, setLibraryStatus] = useState<CredentialStatus | null>(null)
   const [saved, setSaved] = useState('')
   const [captcha, setCaptcha] = useState<{ available: boolean; message: string; backends: string[] } | null>(null)
   const [settings, setSettings] = useState<AppSettings>(bootstrap.settings)
@@ -46,6 +52,8 @@ export function SettingsPage({
     void window.mozhou.getHardwareInfo().then(setHardware).catch(() => undefined)
     void window.mozhou.listBackups().then(setBackups).catch(() => undefined)
     void window.mozhou.getDiagnostics().then(setDiagnostics).catch(() => undefined)
+    void window.mozhou.getCredentialStatus('wsjf.ahmu.edu.cn').then(setFeeStatus).catch(() => undefined)
+    void window.mozhou.getCredentialStatus('findahmu.libsp.cn').then(setLibraryStatus).catch(() => undefined)
     void window.mozhou.getPerformanceStats().then(setPerf).catch(() => undefined)
     const timer = window.setInterval(() => {
       void window.mozhou.getLlbotStatus().then(setLlbot).catch(() => undefined)
@@ -118,6 +126,34 @@ export function SettingsPage({
       await onSaveCredential('campus', campusUser.trim(), campusPassword)
       setCampusPassword('')
       setSaved('校园网凭据已加密保存')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const saveFeeCredential = async () => {
+    if ((!feeUser.trim() && !feeStatus?.saved) || !feePassword) {
+      setSaved('请填写缴费平台的学号和密码')
+      return
+    }
+    try {
+      setFeeStatus(await onSaveCredential('wsjf.ahmu.edu.cn', feeUser.trim(), feePassword))
+      setFeePassword('')
+      setSaved('缴费平台凭据已加密保存')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const saveLibraryCredential = async () => {
+    if ((!libraryUser.trim() && !libraryStatus?.saved) || !libraryPassword) {
+      setSaved('请填写图书馆读者账号和密码')
+      return
+    }
+    try {
+      setLibraryStatus(await onSaveCredential('findahmu.libsp.cn', libraryUser.trim(), libraryPassword))
+      setLibraryPassword('')
+      setSaved('图书馆凭据已加密保存')
     } catch (error) {
       setSaved(error instanceof Error ? error.message : String(error))
     }
@@ -279,6 +315,45 @@ export function SettingsPage({
         <div className="card card-pad">
           <div className="card-head">
             <div>
+              <div className="card-title">其他校园系统凭据</div>
+              <div className="card-note">缴费平台与图书馆可选；不填时对应页面会明确提示需要登录</div>
+            </div>
+            <span className={`pill ${feeStatus?.saved || libraryStatus?.saved ? 'jade' : 'stone'}`}>{feeStatus?.saved || libraryStatus?.saved ? '部分已保存' : '未保存'}</span>
+          </div>
+          <div className="form-stack">
+            <div className="settings-subhead">缴费平台 · wsjf.ahmu.edu.cn</div>
+            <label className="form-row">
+              <span className="form-label">学号</span>
+              <input className="input" value={feeUser} onChange={(event) => setFeeUser(event.target.value)} placeholder={feeStatus?.saved ? feeStatus.username : '学号'} autoComplete="username" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">缴费密码</span>
+              <input className="input" type="password" value={feePassword} onChange={(event) => setFeePassword(event.target.value)} placeholder="默认身份证后六位" autoComplete="current-password" />
+            </label>
+            <div className="header-actions">
+              <button className="btn btn-mini btn-ghost" onClick={() => void saveFeeCredential()}><AppIcon name="check" /> 保存缴费凭据</button>
+              {feeStatus?.saved ? <button className="btn btn-mini btn-ghost" onClick={() => void window.mozhou.clearCredential('wsjf.ahmu.edu.cn').then(setFeeStatus)}>清除</button> : null}
+            </div>
+            <div className="settings-subhead">图书馆 · findahmu.libsp.cn</div>
+            <label className="form-row">
+              <span className="form-label">读者账号</span>
+              <input className="input" value={libraryUser} onChange={(event) => setLibraryUser(event.target.value)} placeholder={libraryStatus?.saved ? libraryStatus.username : '一卡通号'} autoComplete="username" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">读者密码</span>
+              <input className="input" type="password" value={libraryPassword} onChange={(event) => setLibraryPassword(event.target.value)} placeholder="默认身份证后六位" autoComplete="current-password" />
+            </label>
+            <div className="header-actions">
+              <button className="btn btn-mini btn-ghost" onClick={() => void saveLibraryCredential()}><AppIcon name="check" /> 保存图书馆凭据</button>
+              {libraryStatus?.saved ? <button className="btn btn-mini btn-ghost" onClick={() => void window.mozhou.clearCredential('findahmu.libsp.cn').then(setLibraryStatus)}>清除</button> : null}
+            </div>
+            <div className="notice">图书馆优先复用统一身份认证会话；只有 SSO 进不去时才需要单独填读者账号。密码只进 DPAPI 加密库。</div>
+          </div>
+        </div>
+
+        <div className="card card-pad">
+          <div className="card-head">
+            <div>
               <div className="card-title">校园网 Dr.COM</div>
               <div className="card-note">断线 15 秒自动重登 · 不占用代理端口</div>
             </div>
@@ -377,6 +452,17 @@ export function SettingsPage({
               <input className="input mono" type="date" value={settings.semesterStartDate} onChange={(event) => void patch('semesterStartDate', event.target.value)} />
             </label>
             <div className="notice">第一次同步课表后，如果还不知道开学日期，先在「我的课表」里填写；墨舟不会猜当前周。</div>
+            <label className="form-row">
+              <span className="form-label">作息时间</span>
+              <textarea
+                className="input mono"
+                rows={5}
+                value={settings.sectionTimes}
+                placeholder={'1=08:30-09:10\n2=09:20-10:00\n…'}
+                onChange={(event) => void patch('sectionTimes', event.target.value)}
+              />
+            </label>
+            <div className="notice">留空使用安医大默认作息；每行一节，格式 1=08:30-09:10。导出 ICS 时按这里的时间写日历。</div>
           </div>
         </div>
 

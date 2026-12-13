@@ -143,6 +143,7 @@ export function CommandPalette({
       ['settings', '设置'],
       ['messages', '消息中心'],
       ['timetable', '课表'],
+      ['records', '学业档案'],
       ['dashboard', '工作台'],
       ['notifications', '通知中心']
     ] as Array<[AppPage, string]>) {

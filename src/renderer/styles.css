@@ -4341,3 +4341,47 @@ select.input:focus {
 .audit-detail { padding: 4px 2px 12px 160px; color: var(--muted); font-size: 11.5px; word-break: break-all; animation: fadeIn 160ms ease-out; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 14px; }
 .chip-row .chip b { width: auto; margin: 0 0 0 4px; opacity: 1; overflow: visible; }
+
+/* 1.10.2 学业档案：成绩 / 考试 / 费用 / 借阅 */
+.records-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 16px; }
+.records-tab {
+  display: inline-flex; align-items: center; gap: 8px;
+  padding: 9px 14px; border-radius: 10px; cursor: pointer;
+  border: 1px solid var(--line); background: var(--surface-2); color: var(--silver);
+  font-size: 13px; transition: border-color var(--dur-1) var(--ease-spring), background var(--dur-1) var(--ease-spring);
+}
+.records-tab:hover { border-color: var(--jade); }
+.records-tab.active { border-color: var(--jade); background: rgba(59, 122, 87, 0.14); }
+.records-tab .pill { margin-left: 2px; }
+.records-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0 0 16px; }
+.records-stat { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: var(--surface-2); }
+.records-stat span { display: block; color: var(--muted); font-size: 11.5px; margin-bottom: 4px; }
+.records-stat strong { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; }
+.records-empty-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.records-credential { max-width: 520px; margin-top: 16px; display: grid; gap: 10px; }
+.records-group { margin-top: 18px; }
+.records-group-title { display: flex; align-items: baseline; gap: 8px; font-weight: 600; margin-bottom: 8px; }
+.records-group-title span { color: var(--muted); font-weight: 400; font-size: 12px; }
+.records-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.records-table th, .records-table td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.records-table th { color: var(--muted); font-weight: 500; font-size: 11.5px; }
+.records-table td small { display: block; color: var(--muted); font-size: 10.5px; margin-top: 2px; }
+.records-score { font-weight: 600; color: var(--jade); }
+.exam-cards, .loan-cards { display: grid; gap: 10px; margin-top: 14px; }
+.exam-card, .loan-card {
+  display: flex; align-items: center; gap: 14px; padding: 12px 14px;
+  border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2);
+}
+.exam-date { min-width: 84px; text-align: center; border-right: 1px solid var(--line); padding-right: 12px; }
+.exam-date strong { display: block; font-size: 18px; letter-spacing: -0.02em; }
+.exam-date span { color: var(--muted); font-size: 11.5px; }
+.exam-date.soon strong { color: var(--crimson-bright); }
+.exam-main, .loan-main { flex: 1; min-width: 0; }
+.exam-main strong, .loan-main strong { display: block; margin-bottom: 3px; }
+.exam-main span, .loan-main span { color: var(--muted); font-size: 12px; display: block; }
+.loan-main small { color: var(--muted); font-size: 11px; display: block; margin-top: 4px; }
+.settings-subhead { margin: 6px 0 2px; color: var(--muted); font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.08em; }
+@media (max-width: 760px) {
+  .records-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .exam-card, .loan-card { align-items: flex-start; flex-wrap: wrap; }
+}

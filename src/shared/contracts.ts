@@ -28,6 +28,7 @@ import type {
   MessageThreadView
 } from './messaging'
 import type { TimetableSnapshot } from './timetable'
+import type { ExamSnapshot, FeeSnapshot, GradeSnapshot, LoanSnapshot } from './records'
 import type { HardwareInfo, WorkerStats } from './hardware'
 import type { LlbotStatus } from './llbot'
 
@@ -90,6 +91,15 @@ export const IPC = {
 
   jwglTimetable: 'jwgl:timetable',
   jwglSync: 'jwgl:sync',
+
+  gradesGet: 'grades:get',
+  gradesSync: 'grades:sync',
+  examsGet: 'exams:get',
+  examsSync: 'exams:sync',
+  feesGet: 'fees:get',
+  feesSync: 'fees:sync',
+  loansGet: 'loans:get',
+  loansSync: 'loans:sync',
 
   campusStatus: 'campus:status',
   campusProbe: 'campus:probe',
@@ -291,6 +301,15 @@ export interface AppApi {
 
   getTimetable: () => Promise<TimetableSnapshot>
   syncTimetable: () => Promise<TimetableSnapshot>
+
+  getGrades: () => Promise<GradeSnapshot>
+  syncGrades: () => Promise<GradeSnapshot>
+  getExams: () => Promise<ExamSnapshot>
+  syncExams: () => Promise<ExamSnapshot>
+  getFees: () => Promise<FeeSnapshot>
+  syncFees: () => Promise<FeeSnapshot>
+  getLoans: () => Promise<LoanSnapshot>
+  syncLoans: () => Promise<LoanSnapshot>
 
   getCampusStatus: () => Promise<CampusStatus>
   probeCampus: () => Promise<CampusStatus>

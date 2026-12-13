@@ -43,6 +43,7 @@ import type {
   MessageThreadView
 } from '../shared/messaging'
 import type { TimetableSnapshot } from '../shared/timetable'
+import type { ExamSnapshot, FeeSnapshot, GradeSnapshot, LoanSnapshot } from '../shared/records'
 import type { HardwareInfo, WorkerStats } from '../shared/hardware'
 import type { LlbotStatus } from '../shared/llbot'
 
@@ -139,6 +140,15 @@ const api: AppApi = {
 
   getTimetable: (): Promise<TimetableSnapshot> => invoke(IPC.jwglTimetable),
   syncTimetable: (): Promise<TimetableSnapshot> => invoke(IPC.jwglSync),
+
+  getGrades: (): Promise<GradeSnapshot> => invoke(IPC.gradesGet),
+  syncGrades: (): Promise<GradeSnapshot> => invoke(IPC.gradesSync),
+  getExams: (): Promise<ExamSnapshot> => invoke(IPC.examsGet),
+  syncExams: (): Promise<ExamSnapshot> => invoke(IPC.examsSync),
+  getFees: (): Promise<FeeSnapshot> => invoke(IPC.feesGet),
+  syncFees: (): Promise<FeeSnapshot> => invoke(IPC.feesSync),
+  getLoans: (): Promise<LoanSnapshot> => invoke(IPC.loansGet),
+  syncLoans: (): Promise<LoanSnapshot> => invoke(IPC.loansSync),
 
   getCampusStatus: (): Promise<CampusStatus> => invoke(IPC.campusStatus),
   probeCampus: (): Promise<CampusStatus> => invoke(IPC.campusProbe),

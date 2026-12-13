@@ -21,7 +21,9 @@ export function asString(value: unknown, field: string, options: { min?: number;
 
 export function asHost(value: unknown): string {
   const host = asString(value, 'host', { max: 64 })
-  if (!/^[a-z0-9-]{1,64}$/i.test(host)) throw new MozhouError('VALIDATION_FAILED', '凭据域不合法')
+  if (!/^[a-z0-9](?:[a-z0-9.-]{0,62}[a-z0-9])?$/i.test(host) || host.includes('..')) {
+    throw new MozhouError('VALIDATION_FAILED', '凭据域不合法')
+  }
   return host
 }
 
@@ -53,7 +55,7 @@ const SETTING_KEYS = new Set<keyof AppSettings>([
   'notifyToast', 'confirmBeforeSubmit', 'qqBridgeMode', 'qqBridgeUrl', 'qqLocalIndexPath',
   'wechatBridgeEnabled', 'wechatOutputDir', 'futureBridgeDir', 'messageSyncIntervalSec',
   'messageRetentionDays', 'cnkiEntry', 'campusCarrier', 'reduction', 'onboardingDone',
-  'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate',
+  'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate', 'sectionTimes',
   'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
   'messageWorkerThreads', 'messageIncrementalSync', 'captchaBackend',
   'llmBaseUrl', 'llmModel', 'llmApiKey', 'lmsSubmitEndpoint', 'autoDraft'
@@ -144,6 +146,17 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
           throw new MozhouError('VALIDATION_FAILED', '开学日期不合法')
         }
         patch.semesterStartDate = text
+        break
+      }
+      case 'sectionTimes': {
+        const text = asString(rawValue, '作息时间', { max: 2000 })
+        for (const line of text.split(/\r?\n/)) {
+          if (!line.trim()) continue
+          if (!/^\s*\d{1,2}\s*[=:：]\s*\d{1,2}:\d{2}\s*[-~～]\s*\d{1,2}:\d{2}\s*$/.test(line)) {
+            throw new MozhouError('VALIDATION_FAILED', '作息时间格式应为 1=08:30-09:10，每行一节')
+          }
+        }
+        patch.sectionTimes = text
         break
       }
       case 'llbotAutoStart':
