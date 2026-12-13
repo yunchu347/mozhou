@@ -1,4 +1,4 @@
-import { extname } from 'node:path'
+import { extname, resolve, sep } from 'node:path'
 
 const WEBVIEW_HOSTS = [
   'ahmu.edu.cn',
@@ -139,4 +139,39 @@ export function isAllowedUpdatePageUrl(raw: string): boolean {
   const url = parseHttps(raw)
   if (!url) return false
   return url.hostname.toLowerCase() === 'github.com' && url.pathname.includes('/releases/')
+}
+
+// --- PDF 应用内阅读：只读、只认 .pdf、限定目录、限体积 ---
+
+/** 单个 PDF 允许的最大体积：100 MiB。 */
+export const MAX_PDF_BYTES = 100 * 1024 * 1024
+
+/** 只允许 .pdf 扩展名（大小写不敏感）。 */
+export function isPdfPath(path: string): boolean {
+  return extname(path).toLowerCase() === '.pdf'
+}
+
+function isUnder(root: string, target: string): boolean {
+  const n = resolve(target)
+  const r = resolve(root)
+  return n === r || n.startsWith(`${r}${sep}`)
+}
+
+/**
+ * 判定一个绝对路径是否落在允许的 PDF 根目录内。根目录由调用方给出（下载目录 /
+ * Mozhou 下载目录 / 用户经对话框选择的文件所在目录）。任何 `..` 穿越、指向根目录
+ * 之外、或非 .pdf 的路径都返回 false；不信任任何渲染进程传入的字符串。
+ */
+export function isAllowedPdfPath(target: string, roots: readonly string[]): boolean {
+  if (typeof target !== 'string' || target.length === 0) return false
+  if (!isPdfPath(target)) return false
+  const normalized = resolve(target)
+  // 显式拒绝残留的路径穿越片段（resolve 已消解，但作为纵深防御再断言一次）。
+  if (normalized.split(/[\\/]+/).includes('..')) return false
+  return roots.some((root) => isUnder(root, normalized))
+}
+
+/** 判定一个已落盘文件的可读体积是否超限。 */
+export function isOversizedPdf(bytes: number): boolean {
+  return !Number.isFinite(bytes) || bytes > MAX_PDF_BYTES
 }

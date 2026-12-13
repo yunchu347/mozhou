@@ -4396,3 +4396,19 @@ select.input:focus {
 }
 .modal-card { width: min(480px, 100%); display: flex; flex-direction: column; gap: 14px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
+/* --- PDF 阅读 --- */
+.pdf-list { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pdf-row { margin: 0; }
+.pdf-open {
+  display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+  padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--surface-2); color: inherit; cursor: pointer;
+  transition: border-color var(--dur-1) var(--ease-spring), background var(--dur-1) var(--ease-spring);
+}
+.pdf-open:hover { border-color: var(--jade, #3fa66a); background: var(--surface-3, rgba(255,255,255,0.04)); }
+.pdf-open:disabled { opacity: 0.6; cursor: default; }
+.pdf-icon { display: inline-flex; color: var(--jade, #3fa66a); flex: 0 0 auto; }
+.pdf-meta { display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0; }
+.pdf-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pdf-sub { color: var(--muted); font-size: 12px; }
+.pdf-action { flex: 0 0 auto; }

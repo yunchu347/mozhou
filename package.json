@@ -13,7 +13,7 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:dawnui": "node scripts/build-dawnui.mjs",
-    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-bridges.mjs && node scripts/check-telegram.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs && node scripts/check-update.mjs && node scripts/check-records.mjs && node scripts/check-autosubmit.mjs",
+    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-bridges.mjs && node scripts/check-telegram.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs && node scripts/check-update.mjs && node scripts/check-records.mjs && node scripts/check-autosubmit.mjs && node scripts/check-pdf.mjs",
     "dist": "electron-vite build && electron-builder --win nsis",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1"
   },

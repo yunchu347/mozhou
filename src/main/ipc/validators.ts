@@ -31,6 +31,17 @@ export function asId(value: unknown, field = 'id'): string {
   return asString(value, field, { min: 1, max: 160 })
 }
 
+/**
+ * 校验 `pdf:open` 的入参：只接受字符串路径，长度有上限，必须 .pdf，且不含 NUL。
+ * 目录归属与体积上限在 pdf 服务里用真实文件系统再校验一次（纵深防御）。
+ */
+export function validatePdfPath(value: unknown): string {
+  const path = asString(value, 'PDF 路径', { min: 1, max: 2_048 })
+  if (path.includes('\u0000')) throw new MozhouError('VALIDATION_FAILED', 'PDF 路径不合法')
+  if (!/\.[pP][dD][fF]$/.test(path)) throw new MozhouError('VALIDATION_FAILED', '只能打开 .pdf 文件')
+  return path
+}
+
 export function asBase64Image(value: unknown): string {
   const text = asString(value, '验证码图片', { min: 20, max: 4_000_000 })
   if (!/^[A-Za-z0-9+/=\r\n]+$/.test(text)) {
