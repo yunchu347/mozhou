@@ -237,6 +237,12 @@ export interface AppSettings {
   lmsSubmitEndpoint: string
   /** 允许在期望状态到达时自动生成草稿（仍然需要人工确认才提交） */
   autoDraft: boolean
+  /**
+   * 用户已经在墨舟里确认过的任务，是否自动沿现有提交通道提交。
+   * 默认 false；开启后也只处理 status === 'approved' 且三审全过的任务，
+   * 提交后必须走回执复核，复核失败/不确定记 unknown，绝不伪造 submitted。
+   */
+  autoSubmitAfterConfirm: boolean
 }
 
 export interface LmsSyncResult {

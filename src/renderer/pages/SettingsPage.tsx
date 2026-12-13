@@ -677,6 +677,10 @@ export function SettingsPage({
               <span><strong>自动生成草稿</strong><small>发现作业冷却结束后自动生成并三审三校，仍要你确认才提交</small></span>
               <input type="checkbox" checked={settings.autoDraft} onChange={(event) => void patch('autoDraft', event.target.checked)} />
             </label>
+            <label className="switch-row">
+              <span><strong>作业确认与自动提交</strong><small>默认关。开启后，只对你已在墨舟里确认过、且三审全过的作业自动走提交通道；提交后仍会回执复核，复核失败或不确定记「不确定」，绝不伪造已提交。三审三校与人工确认为硬闸，任何自动流程都不能绕过。</small></span>
+              <input type="checkbox" checked={settings.autoSubmitAfterConfirm} onChange={(event) => void patch('autoSubmitAfterConfirm', event.target.checked)} />
+            </label>
             <label className="form-row">
               <span className="form-label">模型接口</span>
               <input className="input mono" defaultValue={settings.llmBaseUrl} onChange={(event) => schedulePatch('llmBaseUrl', event.target.value)} placeholder="http://127.0.0.1:3425/v1" />

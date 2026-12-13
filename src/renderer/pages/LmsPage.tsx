@@ -36,6 +36,7 @@ export function LmsPage({
   onOpenLms,
   onOpenTask,
   onApprove,
+  onApproveAll,
   onSkip,
   onDraft,
   onSaveDraft,
@@ -47,6 +48,7 @@ export function LmsPage({
   onOpenLms: () => void
   onOpenTask: (id: string) => void
   onApprove: (id: string) => void
+  onApproveAll: () => Promise<void>
   onSkip: (id: string) => void
   onDraft: (id: string) => Promise<void>
   onSaveDraft: (id: string, content: string) => Promise<void>
@@ -54,10 +56,16 @@ export function LmsPage({
 }) {
   const active = bootstrap.tasks.filter(isActive)
   const archived = bootstrap.tasks.filter((task) => !isActive(task))
+  const awaiting = active.filter((task) => task.status === 'awaiting-review')
+  // 只有三审全过的待确认任务才能被一键确认；未全过审的留在列表里等人改。
+  const approvableCount = awaiting.filter(
+    (task) => task.reviewPasses.length >= 3 && task.reviewPasses.every((pass) => pass.status === 'passed')
+  ).length
   const [openId, setOpenId] = useState<string | null>(null)
   const [text, setText] = useState('')
   const [busy, setBusy] = useState('')
   const [hint, setHint] = useState('')
+  const [confirmAll, setConfirmAll] = useState(false)
   const openTask = active.find((task) => task.id === openId)
   const openStamp = String(openTask?.draft?.generatedAt ?? '') + '#' + String(openTask?.draft?.edits ?? 0)
   // 生成或审校后把最新草稿回填进编辑器，否则面板里看不到刚生成的正文。
@@ -94,6 +102,16 @@ export function LmsPage({
           </div>
         </div>
         <div className="header-actions">
+          {awaiting.length ? (
+            <button
+              className="btn btn-ghost"
+              disabled={Boolean(busy) || approvableCount === 0}
+              onClick={() => setConfirmAll(true)}
+              title="只确认三审全过的待确认作业"
+            >
+              <AppIcon name="check" /> 一键确认（{approvableCount}）
+            </button>
+          ) : null}
           <button className="btn btn-ghost" onClick={() => void onSync()} disabled={syncing}>
             <AppIcon name="sync" /> {syncing ? '同步中…' : '同步 LMS'}
           </button>
@@ -282,6 +300,39 @@ export function LmsPage({
           )}
         </div>
       </div>
+
+      {confirmAll ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="batch-confirm-title">
+          <div className="modal-card card card-pad">
+            <div className="card-head">
+              <div>
+                <div className="card-title" id="batch-confirm-title">一键确认作业</div>
+                <div className="card-note">只确认三审三校全过、状态为「待你确认」的作业</div>
+              </div>
+            </div>
+            <div className="notice">
+              本次将确认 {approvableCount} 项作业。
+              {awaiting.length > approvableCount
+                ? `另有 ${awaiting.length - approvableCount} 项未过三审，已自动跳过，请先修改草稿再审。`
+                : ''}
+              确认后进入提交流程；若在设置里开启了「作业确认与自动提交」，确认过的作业会自动提交，并做回执复核。
+            </div>
+            <div className="modal-actions">
+              <button className="btn btn-ghost" disabled={Boolean(busy)} onClick={() => setConfirmAll(false)}>取消</button>
+              <button
+                className="btn btn-jade"
+                disabled={Boolean(busy) || approvableCount === 0}
+                onClick={() => {
+                  setConfirmAll(false)
+                  void run('一键确认', onApproveAll)
+                }}
+              >
+                {busy === '一键确认' ? '确认中…' : `确认 ${approvableCount} 项`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   )
 }

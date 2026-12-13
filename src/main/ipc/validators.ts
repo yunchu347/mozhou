@@ -58,7 +58,7 @@ const SETTING_KEYS = new Set<keyof AppSettings>([
   'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate', 'sectionTimes',
   'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
   'messageWorkerThreads', 'messageIncrementalSync', 'captchaBackend',
-  'llmBaseUrl', 'llmModel', 'llmApiKey', 'lmsSubmitEndpoint', 'autoDraft'
+  'llmBaseUrl', 'llmModel', 'llmApiKey', 'lmsSubmitEndpoint', 'autoDraft', 'autoSubmitAfterConfirm'
 ])
 
 export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
@@ -194,6 +194,10 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
       case 'autoDraft':
         if (typeof rawValue !== 'boolean') throw new MozhouError('VALIDATION_FAILED', '自动草稿必须是布尔值')
         patch.autoDraft = rawValue
+        break
+      case 'autoSubmitAfterConfirm':
+        if (typeof rawValue !== 'boolean') throw new MozhouError('VALIDATION_FAILED', '确认后自动提交必须是布尔值')
+        patch.autoSubmitAfterConfirm = rawValue
         break
       case 'llbotExecutablePath':
         patch.llbotExecutablePath = asString(rawValue, 'LLBot 路径', { max: 1000 })

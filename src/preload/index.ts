@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppResult,
   AppApi,
+  ApproveAllResult,
   AutofillResult,
   BackupInfo,
   BridgeHealth,
@@ -110,6 +111,7 @@ const api: AppApi = {
 
   listTasks: (): Promise<AssignmentTask[]> => invoke(IPC.tasksList),
   approveTask: (id: string): Promise<AssignmentTask | null> => invoke(IPC.tasksApprove, id),
+  approveAllTasks: (): Promise<ApproveAllResult> => invoke(IPC.tasksApproveAll),
   skipTask: (id: string): Promise<AssignmentTask | null> => invoke(IPC.tasksSkip, id),
   draftTask: (id: string): Promise<AssignmentTask | null> => invoke(IPC.tasksDraft, id),
   saveTaskDraft: (id: string, content: string): Promise<AssignmentTask | null> =>

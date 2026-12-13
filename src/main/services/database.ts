@@ -105,7 +105,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   llmModel: 'auto/deepseek-v4.1-flash',
   llmApiKey: '',
   lmsSubmitEndpoint: '',
-  autoDraft: true
+  autoDraft: true,
+  autoSubmitAfterConfirm: false
 }
 
 export class Store {
