@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
   AppPage,
   AppSettings,
+  AssignmentTask,
   BootstrapPayload,
   CredentialStatus,
   EhallService,
@@ -198,6 +199,32 @@ export default function App() {
     }
   }
 
+  /** 任务变了就就地替换，不整页重刷，避免编辑中的草稿被冲掉。 */
+  const replaceTask = (task: AssignmentTask | null) => {
+    if (!task) return
+    setBootstrap((current) =>
+      current ? { ...current, tasks: current.tasks.map((item) => (item.id === task.id ? task : item)) } : current
+    )
+  }
+
+  const draftTask = async (id: string) => {
+    replaceTask(await window.mozhou.draftTask(id))
+    showNotice('草稿已生成并完成三审三校')
+  }
+
+  const saveTaskDraft = async (id: string, content: string) => {
+    const task = await window.mozhou.saveTaskDraft(id, content)
+    replaceTask(task)
+    const passed = task?.reviewPasses.filter((pass) => pass.status === 'passed').length ?? 0
+    showNotice(`已保存，审校 ${passed}/3 通过`)
+  }
+
+  const submitTask = async (id: string) => {
+    const task = await window.mozhou.submitTask(id)
+    replaceTask(task)
+    showNotice(task?.note ?? '提交状态已更新')
+  }
+
   const saveCredential = async (host: string, username: string, password: string): Promise<CredentialStatus> => {
     const status = await window.mozhou.saveCredential({ host, username, password })
     if (host === 'campus') await window.mozhou.reconnectCampus().catch(() => undefined)
@@ -318,6 +345,9 @@ export default function App() {
                   onOpenTask={(id) => void openTask(id)}
                   onApprove={(id) => void approve(id)}
                   onSkip={(id) => void skip(id)}
+                  onDraft={draftTask}
+                  onSaveDraft={saveTaskDraft}
+                  onSubmit={submitTask}
                 />
               ) : null}
               {page === 'timetable' ? <TimetablePage bootstrap={bootstrap} onUpdateSettings={updateSettings} /> : null}

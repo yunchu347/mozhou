@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import type { AssignmentTask, BootstrapPayload } from '../../shared/types'
 import { AppIcon } from '../icons'
 import { DawnState } from '../components/DawnState'
@@ -35,7 +36,10 @@ export function LmsPage({
   onOpenLms,
   onOpenTask,
   onApprove,
-  onSkip
+  onSkip,
+  onDraft,
+  onSaveDraft,
+  onSubmit
 }: {
   bootstrap: BootstrapPayload
   syncing: boolean
@@ -44,9 +48,40 @@ export function LmsPage({
   onOpenTask: (id: string) => void
   onApprove: (id: string) => void
   onSkip: (id: string) => void
+  onDraft: (id: string) => Promise<void>
+  onSaveDraft: (id: string, content: string) => Promise<void>
+  onSubmit: (id: string) => Promise<void>
 }) {
   const active = bootstrap.tasks.filter(isActive)
   const archived = bootstrap.tasks.filter((task) => !isActive(task))
+  const [openId, setOpenId] = useState<string | null>(null)
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState('')
+  const [hint, setHint] = useState('')
+  const openTask = active.find((task) => task.id === openId)
+  const openStamp = String(openTask?.draft?.generatedAt ?? '') + '#' + String(openTask?.draft?.edits ?? 0)
+  // 生成或审校后把最新草稿回填进编辑器，否则面板里看不到刚生成的正文。
+  useEffect(() => {
+    if (openTask?.draft) setText(openTask.draft.content)
+  }, [openStamp])
+
+  const openDraft = (task: AssignmentTask) => {
+    setOpenId(openId === task.id ? null : task.id)
+    setText(task.draft?.content ?? '')
+    setHint('')
+  }
+
+  const run = async (label: string, action: () => Promise<void>) => {
+    setBusy(label)
+    setHint('')
+    try {
+      await action()
+    } catch (error) {
+      setHint(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy('')
+    }
+  }
 
   return (
     <>
@@ -100,6 +135,9 @@ export function LmsPage({
                       ) : null}
                     </div>
                     <div className="task-actions">
+                      <button className="btn btn-mini btn-ghost" onClick={() => openDraft(task)}>
+                        {task.draft ? (openId === task.id ? '收起草稿' : '查看草稿') : '写作业'}
+                      </button>
                       {task.status !== 'awaiting-review' ? (
                         <button className="btn btn-mini btn-ghost" onClick={() => onOpenTask(task.id)}>查看任务</button>
                       ) : null}
@@ -109,7 +147,76 @@ export function LmsPage({
                           <button className="btn btn-mini btn-ghost" onClick={() => onSkip(task.id)}>跳过</button>
                         </>
                       ) : null}
+                      {task.status === 'submitting' ? (
+                        <button className="btn btn-mini btn-ghost" onClick={() => void run('打开提交窗口', () => onSubmit(task.id))}>
+                          打开提交窗口
+                        </button>
+                      ) : null}
                     </div>
+                    {openId === task.id ? (
+                      <div className="draft-panel">
+                        <div className="draft-head">
+                          <span className="draft-label">
+                            {task.draft
+                              ? `草稿 · ${task.draft.origin === 'llm' ? `模型 ${task.draft.model ?? ''}` : '模板骨架'} · ${task.draft.content.length} 字${task.draft.edits ? ` · 手改 ${task.draft.edits} 次` : ''}`
+                              : '还没有草稿'}
+                          </span>
+                          <div className="draft-actions">
+                            <button
+                              className="btn btn-mini btn-ghost"
+                              disabled={Boolean(busy)}
+                              onClick={() => void run('生成草稿', () => onDraft(task.id))}
+                            >
+                              <AppIcon name="arrow-clockwise" /> {busy === '生成草稿' ? '生成中…' : '生成草稿'}
+                            </button>
+                            <button
+                              className="btn btn-mini btn-jade"
+                              disabled={Boolean(busy) || !text.trim()}
+                              onClick={() => void run('保存并审校', () => onSaveDraft(task.id, text))}
+                            >
+                              {busy === '保存并审校' ? '审校中…' : '保存并审校'}
+                            </button>
+                            {task.status === 'awaiting-review' || task.status === 'approved' ? (
+                              <button
+                                className="btn btn-mini btn-jade"
+                                disabled={Boolean(busy)}
+                                onClick={() => void run('提交', () => onSubmit(task.id))}
+                              >
+                                {busy === '提交' ? '提交中…' : '提交'}
+                              </button>
+                            ) : null}
+                          </div>
+                        </div>
+                        {task.brief ? <div className="draft-brief">题干：{task.brief.slice(0, 400)}</div> : null}
+                        <textarea
+                          className="draft-editor"
+                          value={text}
+                          onChange={(event) => setText(event.target.value)}
+                          placeholder="点「生成草稿」先出一版；也可以自己在这里写。保存后会重跑三审三校。"
+                          spellCheck={false}
+                        />
+                        {task.reviewPasses.length ? (
+                          <ul className="draft-passes">
+                            {task.reviewPasses.map((pass) => (
+                              <li key={pass.name} className={pass.status}>
+                                <strong>{pass.name}</strong>
+                                <span className={`pill ${pass.status === 'passed' ? 'jade' : 'crimson'}`}>
+                                  {pass.status === 'passed' ? '通过' : '未通过'}
+                                </span>
+                                <em>{pass.note}</em>
+                              </li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {task.submission ? (
+                          <div className="draft-submission">
+                            提交记录：{task.submission.status} · {task.submission.message}
+                            {task.submission.receiptId ? ` · 回执 ${task.submission.receiptId}` : ''}
+                          </div>
+                        ) : null}
+                        {hint ? <div className="draft-hint">{hint}</div> : null}
+                      </div>
+                    ) : null}
                   </div>
                 ))}
               </div>

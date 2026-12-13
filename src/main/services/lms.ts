@@ -1,4 +1,4 @@
-import { session } from 'electron'
+import { BrowserWindow, session } from 'electron'
 import type { AssignmentTask, LmsCourse, LmsSyncResult, UserProfile } from '../../shared/types'
 import { Store } from './database'
 
@@ -135,6 +135,10 @@ function mapTasks(course: LmsCourse, activitiesPayload: unknown): AssignmentTask
     if (dueAt && Date.parse(dueAt) < Date.now()) continue
     const activityId = Number(pick(activity, ['id', 'activity_id', 'activityId'], 0))
     const title = String(pick(activity, ['title', 'name'], '未命名作业') ?? '未命名作业')
+    // 题干：列表里通常带一段描述/要求，抓下来给草稿当输入；没有就留空。
+    const briefRaw = pick(activity, ['description', 'content', 'requirement', 'requirement_text', 'instruction', 'summary'], '')
+    const brief = typeof briefRaw === 'string' ? briefRaw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : ''
+    const urlRaw = pick(activity, ['url', 'web_url', 'link'], '')
     const publishedAt = parseDate(pick(activity, ['published_at', 'publish_time', 'created_at', 'updated_at'])) ?? new Date().toISOString()
     tasks.push({
       id: `lms-${course.id}-${activityId}`,
@@ -148,7 +152,9 @@ function mapTasks(course: LmsCourse, activitiesPayload: unknown): AssignmentTask
       detectedAt: new Date().toISOString(),
       dueAt,
       reviewPasses: [],
-      artifacts: []
+      artifacts: [],
+      brief: brief || undefined,
+      url: typeof urlRaw === 'string' && urlRaw ? urlRaw : undefined
     })
   }
   return tasks
@@ -250,6 +256,114 @@ export class LmsService {
       tasks,
       seenTaskIds: tasks.map((task) => task.id),
       message: tasks.length ? `已发现 ${tasks.length} 项待处理任务` : '当前没有新的待处理任务'
+    }
+  }
+
+  /**
+   * 走接口提交。只有拿到 2xx 且能读出提交标记才算 succeeded；
+   * 任何不确定都返回 failed，绝不当成功。
+   */
+  async submitText(
+    task: AssignmentTask,
+    content: string
+  ): Promise<{ status: 'succeeded' | 'failed' | 'unsupported'; receiptId?: string; message: string }> {
+    const template = (this.store.getSettings().lmsSubmitEndpoint || '').trim()
+    if (!template) {
+      return { status: 'unsupported', message: '未配置 LMS 提交接口，只能走人工确认通道' }
+    }
+    const path = template.replace(/\{activityId\}/g, String(task.activityId))
+    const url = /^https?:/i.test(path) ? path : `${LMS}${path}`
+    const ck = await cookieHeader()
+    let response: Response
+    try {
+      response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          Accept: 'application/json, text/plain, */*',
+          Cookie: ck,
+          'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/140 Safari/537.36'
+        },
+        body: JSON.stringify({ content, submission: content }),
+        signal: AbortSignal.timeout(30_000)
+      })
+    } catch (error) {
+      return {
+        status: 'failed',
+        message: `提交请求失败：${error instanceof Error ? error.message : String(error)}`
+      }
+    }
+    const text = await response.text().catch(() => '')
+    if (!response.ok) {
+      return { status: 'failed', message: `接口返回 ${response.status}：${text.slice(0, 200)}` }
+    }
+    let receiptId: string | undefined
+    try {
+      const body = JSON.parse(text) as Record<string, unknown>
+      const raw = body.id ?? body.submission_id ?? body.submissionId ?? (body.data as Record<string, unknown>)?.id
+      if (raw !== undefined && raw !== null) receiptId = String(raw)
+    } catch {
+      // 非 JSON 响应：仍然算 2xx，但回执号缺失，后续靠复核确认
+    }
+    // 复核：再读一次活动详情，确认真的变成已提交
+    const detail = await getJsonRetry(`/api/activities/${task.activityId}`).catch(() => null)
+    const confirmed = detail?.status === 200 && isSubmitted((detail.body ?? {}) as Record<string, unknown>)
+    if (!confirmed && !receiptId) {
+      return { status: 'failed', message: '接口返回成功但没有提交标记，未确认为已提交，请人工核对' }
+    }
+    return {
+      status: 'succeeded',
+      receiptId,
+      message: confirmed ? '接口提交成功，活动详情已显示已提交' : '接口返回成功并带回执号，未能复核提交标记'
+    }
+  }
+
+  /**
+   * 人工通道：打开 LMS 作业页，把草稿填进编辑器，由用户自己点提交。
+   * 返回是否填进去了，不假装提交。
+   */
+  async openDraftWindow(task: AssignmentTask, content: string): Promise<{ filled: boolean; message: string }> {
+    const target = task.url && /^https?:/i.test(task.url)
+      ? task.url
+      : `${LMS}/#/course/${task.courseId}/learning-activity/${task.activityId}`
+    const win = new BrowserWindow({
+      width: 1080,
+      height: 820,
+      title: `提交作业 · ${task.title}`,
+      webPreferences: {
+        partition: 'persist:mozhou',
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true
+      }
+    })
+    await win.loadURL(target)
+    await new Promise((resolve) => setTimeout(resolve, 1500))
+    const script = `(function (text) {
+      const box = Array.from(document.querySelectorAll('textarea, [contenteditable="true"], .ql-editor, .ProseMirror'))
+        .find(function (node) { return node.offsetParent !== null })
+      if (!box) return false
+      if (box.tagName === 'TEXTAREA' || box.tagName === 'INPUT') {
+        const setter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set
+          || Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set
+        setter.call(box, text)
+        box.dispatchEvent(new Event('input', { bubbles: true }))
+        box.dispatchEvent(new Event('change', { bubbles: true }))
+        return true
+      }
+      box.focus()
+      box.innerHTML = text.split('\\n').map(function (line) {
+        return '<p>' + line.replace(/&/g, '&amp;').replace(/</g, '&lt;') + '</p>'
+      }).join('')
+      box.dispatchEvent(new Event('input', { bubbles: true }))
+      return true
+    })(${JSON.stringify(content)})`
+    const filled = Boolean(await win.webContents.executeJavaScript(script, true).catch(() => false))
+    return {
+      filled,
+      message: filled
+        ? '草稿已填入 LMS 编辑器，请你在窗口里核对后点提交'
+        : '已打开 LMS 作业页，但没找到可填写的编辑器，请手动粘贴草稿'
     }
   }
 }

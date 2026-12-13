@@ -98,7 +98,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   llbotKeepRunningOnExit: true,
   messageWorkerThreads: 0,
   messageIncrementalSync: true,
-  captchaBackend: 'auto'
+  captchaBackend: 'auto',
+  llmBaseUrl: 'http://127.0.0.1:3425/v1',
+  llmModel: 'auto/deepseek-v4.1-flash',
+  llmApiKey: '',
+  lmsSubmitEndpoint: '',
+  autoDraft: true
 }
 
 export class Store {
@@ -227,6 +232,17 @@ export class Store {
     const columns = this.db.prepare('PRAGMA table_info(notifications)').all() as Array<{ name: string }>
     if (!columns.some((column) => column.name === 'target_page')) {
       this.db.exec('ALTER TABLE notifications ADD COLUMN target_page TEXT')
+    }
+    // 作业闭环：题干、草稿、提交回执三列。老库就地补列，不重建表。
+    const taskColumns = this.db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>
+    for (const [name, type] of [
+      ['brief', 'TEXT'],
+      ['draft', 'TEXT'],
+      ['submission', 'TEXT']
+    ] as const) {
+      if (!taskColumns.some((column) => column.name === name)) {
+        this.db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`)
+      }
     }
     this.migrateSearchIndex()
   }
@@ -889,7 +905,7 @@ export class Store {
       `SELECT id, course_id AS courseId, course_name AS courseName, activity_id AS activityId,
               title, type, status, published_at AS publishedAt, detected_at AS detectedAt,
               due_at AS dueAt, review_passes AS reviewPasses, artifacts, needs_user AS needsUser,
-              note, updated_at AS updatedAt
+              note, brief, draft, submission, updated_at AS updatedAt
        FROM tasks ORDER BY COALESCE(due_at, published_at, detected_at) ASC`
     ).all() as Array<Record<string, unknown>>
     return rows.map((row) => ({
@@ -906,7 +922,12 @@ export class Store {
       reviewPasses: row.reviewPasses ? JSON.parse(String(row.reviewPasses)) : [],
       artifacts: row.artifacts ? JSON.parse(String(row.artifacts)) : [],
       needsUser: Boolean(row.needsUser),
-      note: row.note ? String(row.note) : undefined
+      note: row.note ? String(row.note) : undefined,
+      brief: row.brief ? String(row.brief) : undefined,
+      draft: row.draft ? (JSON.parse(String(row.draft)) as AssignmentTask['draft']) : undefined,
+      submission: row.submission
+        ? (JSON.parse(String(row.submission)) as AssignmentTask['submission'])
+        : undefined
     }))
   }
 
@@ -914,8 +935,8 @@ export class Store {
     this.db.prepare(
       `INSERT OR REPLACE INTO tasks
        (id, course_id, course_name, activity_id, title, type, status, published_at, detected_at,
-        due_at, review_passes, artifacts, needs_user, note, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        due_at, review_passes, artifacts, needs_user, note, brief, draft, submission, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       task.id,
       task.courseId,
@@ -931,8 +952,36 @@ export class Store {
       JSON.stringify(task.artifacts ?? []),
       task.needsUser ? 1 : 0,
       task.note ?? null,
+      task.brief ?? null,
+      task.draft ? JSON.stringify(task.draft) : null,
+      task.submission ? JSON.stringify(task.submission) : null,
       new Date().toISOString()
     )
+  }
+
+  /** 只更新草稿/提交/题干这类重字段，避免整行替换把别的列冲掉。 */
+  updateTaskPayload(
+    id: string,
+    patch: { brief?: string; draft?: AssignmentTask['draft']; submission?: AssignmentTask['submission'] }
+  ): void {
+    const sets: string[] = []
+    const args: unknown[] = []
+    if (patch.brief !== undefined) {
+      sets.push('brief = ?')
+      args.push(patch.brief)
+    }
+    if (patch.draft !== undefined) {
+      sets.push('draft = ?')
+      args.push(patch.draft ? JSON.stringify(patch.draft) : null)
+    }
+    if (patch.submission !== undefined) {
+      sets.push('submission = ?')
+      args.push(patch.submission ? JSON.stringify(patch.submission) : null)
+    }
+    if (!sets.length) return
+    sets.push('updated_at = ?')
+    args.push(new Date().toISOString(), id)
+    this.db.prepare(`UPDATE tasks SET ${sets.join(', ')} WHERE id = ?`).run(...args)
   }
 
   updateTaskStatus(id: string, status: AssignmentTask['status'], note?: string): void {

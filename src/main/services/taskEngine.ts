@@ -1,4 +1,5 @@
-import type { AssignmentTask, LmsSyncResult } from '../../shared/types'
+import type { AssignmentTask, LmsSyncResult, ReviewPass } from '../../shared/types'
+import { DraftService } from './draft'
 import { LmsService } from './lms'
 import { Notifier } from './notifier'
 import { Store } from './database'
@@ -11,12 +12,16 @@ export class TaskEngine {
   private timer: NodeJS.Timeout | null = null
   private lastSync = 0
   private busy = false
+  private readonly drafts: DraftService
 
   constructor(
     private readonly store: Store,
     private readonly lms: LmsService,
-    private readonly notifier: Notifier
-  ) {}
+    private readonly notifier: Notifier,
+    private readonly getSettings: () => import('../../shared/types').AppSettings = () => store.getSettings()
+  ) {
+    this.drafts = new DraftService(getSettings)
+  }
 
   start(): void {
     if (this.timer) return
@@ -40,8 +45,22 @@ export class TaskEngine {
         if (result?.authenticated) this.applySync(result)
       }
       this.advanceCooldowns(settings.processingDelaySec)
+      if (settings.autoDraft) await this.autoDraftPass()
     } finally {
       this.busy = false
+    }
+  }
+
+  /** 自动草稿：只处理 cooling 冷却已过、还没有草稿的任务，一天最多生成 20 份，避免失控刷模型。 */
+  private async autoDraftPass(): Promise<void> {
+    const pending = this.store
+      .listTasks()
+      .filter((task) => task.status === 'collecting' && !task.draft)
+      .slice(0, 20)
+    for (const task of pending) {
+      const done = await this.draftTask(task.id).catch(() => null)
+      if (!done) continue
+      await new Promise((resolve) => setTimeout(resolve, 1500))
     }
   }
 
@@ -115,6 +134,142 @@ export class TaskEngine {
     this.store.audit('task.approve', id, `用户确认提交：${task.title}`)
     this.notifier.notify('墨舟 · 已确认', `${task.courseName} · ${task.title} 已进入提交队列`, 'assignment')
     return this.store.listTasks().find((item) => item.id === id) ?? null
+  }
+
+  /** 生成草稿并跑三审三校。全过才进 awaiting-review，否则留在 drafting 等人改。 */
+  async draftTask(id: string): Promise<AssignmentTask | null> {
+    const task = this.store.listTasks().find((item) => item.id === id)
+    if (!task) return null
+    if (['submitted', 'submitting'].includes(task.status)) return task
+    this.store.updateTaskStatus(id, 'drafting', '正在生成草稿')
+    try {
+      const { draft, passes } = await this.drafts.generate(task)
+      const allPassed = passes.every((pass) => pass.status === 'passed')
+      this.store.updateTaskPayload(id, { draft })
+      this.store.upsertTask({
+        ...task,
+        status: allPassed ? 'awaiting-review' : 'drafting',
+        reviewPasses: passes,
+        needsUser: !allPassed,
+        note: allPassed ? '草稿通过三审三校，等你确认' : '草稿未过审，需你修改后再审',
+        draft
+      })
+      this.store.audit('task.draft', id, `${draft.origin} 草稿 ${draft.content.length} 字，审校 ${passes.filter((p) => p.status === 'passed').length}/3 通过`)
+      if (allPassed) {
+        this.notifier.notify('墨舟 · 草稿就绪', `${task.title} 已通过三审三校，等你确认`, 'assignment', 'lms')
+      }
+      return this.store.listTasks().find((item) => item.id === id) ?? null
+    } catch (error) {
+      this.store.updateTaskStatus(id, 'failed', `草稿生成失败：${error instanceof Error ? error.message : String(error)}`)
+      return this.store.listTasks().find((item) => item.id === id) ?? null
+    }
+  }
+
+  /** 用户改完草稿后重跑审校。 */
+  saveDraft(id: string, content: string): AssignmentTask | null {
+    const task = this.store.listTasks().find((item) => item.id === id)
+    if (!task) return null
+    if (['submitted', 'submitting'].includes(task.status)) return task
+    const { draft, passes } = this.drafts.reviewEdited(task, content)
+    const allPassed = passes.every((pass) => pass.status === 'passed')
+    this.store.upsertTask({
+      ...task,
+      status: allPassed ? 'awaiting-review' : 'drafting',
+      reviewPasses: passes,
+      needsUser: !allPassed,
+      note: allPassed ? '修改后通过三审三校，等你确认' : '仍有审校项未通过',
+      draft
+    })
+    this.store.audit('task.draft.edit', id, `人工修改第 ${draft.edits} 次，审校 ${passes.filter((p) => p.status === 'passed').length}/3`)
+    return this.store.listTasks().find((item) => item.id === id) ?? null
+  }
+
+  /**
+   * 提交。三档：接口通道成功才算 submitted；接口未配置则开人工窗口并记 unknown；
+   * 接口失败记 failed。任何一档都不写假回执。
+   */
+  async submit(id: string): Promise<AssignmentTask | null> {
+    const task = this.store.listTasks().find((item) => item.id === id)
+    if (!task) return null
+    if (task.status !== 'approved' && task.status !== 'awaiting-review') return task
+    const content = task.draft?.content?.trim()
+    if (!content) {
+      this.store.updateTaskStatus(id, 'failed', '没有草稿正文，不能提交')
+      return this.store.listTasks().find((item) => item.id === id) ?? null
+    }
+    const attemptedAt = new Date().toISOString()
+    this.store.updateTaskStatus(id, 'submitting', '正在提交')
+    this.store.updateTaskPayload(id, {
+      submission: { status: 'submitting', message: '正在提交', attemptedAt }
+    })
+    const result = await this.lms
+      .submitText(task, content)
+      .catch((error: unknown) => ({
+        status: 'failed' as const,
+        message: `提交异常：${error instanceof Error ? error.message : String(error)}`
+      }))
+
+    if (result.status === 'succeeded') {
+      const next = {
+        ...task,
+        status: 'submitted' as const,
+        note: result.message,
+        submission: {
+          status: 'succeeded' as const,
+          receiptId: result.receiptId,
+          message: result.message,
+          attemptedAt,
+          channel: 'lms-api'
+        }
+      }
+      this.store.upsertTask(next)
+      this.store.audit('task.submit', id, `接口提交成功 回执=${result.receiptId ?? '无'}`)
+      this.notifier.notify('墨舟 · 已提交', `${task.courseName} · ${task.title} 已提交`, 'assignment', 'lms')
+      return next
+    }
+
+    if (result.status === 'unsupported') {
+      const opened = await this.lms.openDraftWindow(task, content).catch(() => ({ filled: false, message: '打开窗口失败' }))
+      const message = `${result.message}。${opened.message}`
+      const next = {
+        ...task,
+        status: 'submitting' as const,
+        note: message,
+        needsUser: true,
+        submission: {
+          status: 'unknown' as const,
+          message,
+          attemptedAt,
+          channel: opened.filled ? 'manual-window-filled' : 'manual-window'
+        }
+      }
+      this.store.upsertTask(next)
+      this.store.audit('task.submit.manual', id, message)
+      this.notifier.notify('墨舟 · 等你提交', message, 'assignment', 'lms')
+      return next
+    }
+
+    const next = {
+      ...task,
+      status: 'failed' as const,
+      note: result.message,
+      submission: {
+        status: 'failed' as const,
+        message: result.message,
+        attemptedAt,
+        channel: 'lms-api'
+      }
+    }
+    this.store.upsertTask(next)
+    this.store.audit('task.submit.failed', id, result.message)
+    return next
+  }
+
+  /** 读某个任务的审校明细，给详情页用。 */
+  reviewDetail(id: string): { task: AssignmentTask; passes: ReviewPass[] } | null {
+    const task = this.store.listTasks().find((item) => item.id === id)
+    if (!task) return null
+    return { task, passes: task.reviewPasses ?? [] }
   }
 
   skip(id: string): AssignmentTask | null {

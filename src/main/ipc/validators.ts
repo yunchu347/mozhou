@@ -55,7 +55,8 @@ const SETTING_KEYS = new Set<keyof AppSettings>([
   'messageRetentionDays', 'cnkiEntry', 'campusCarrier', 'reduction', 'onboardingDone',
   'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate',
   'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
-  'messageWorkerThreads', 'messageIncrementalSync', 'captchaBackend'
+  'messageWorkerThreads', 'messageIncrementalSync', 'captchaBackend',
+  'llmBaseUrl', 'llmModel', 'llmApiKey', 'lmsSubmitEndpoint', 'autoDraft'
 ])
 
 export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
@@ -164,6 +165,22 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
           throw new MozhouError('VALIDATION_FAILED', '验证码后端不合法')
         }
         patch.captchaBackend = rawValue as AppSettings['captchaBackend']
+        break
+      case 'llmBaseUrl':
+        patch.llmBaseUrl = asString(rawValue, '模型接口地址', { max: 500 })
+        break
+      case 'llmModel':
+        patch.llmModel = asString(rawValue, '模型名', { max: 200 })
+        break
+      case 'llmApiKey':
+        patch.llmApiKey = asString(rawValue, '模型 API Key', { max: 500 })
+        break
+      case 'lmsSubmitEndpoint':
+        patch.lmsSubmitEndpoint = asString(rawValue, 'LMS 提交接口', { max: 500 })
+        break
+      case 'autoDraft':
+        if (typeof rawValue !== 'boolean') throw new MozhouError('VALIDATION_FAILED', '自动草稿必须是布尔值')
+        patch.autoDraft = rawValue
         break
       case 'llbotExecutablePath':
         patch.llbotExecutablePath = asString(rawValue, 'LLBot 路径', { max: 1000 })

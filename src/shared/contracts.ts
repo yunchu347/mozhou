@@ -63,6 +63,9 @@ export const IPC = {
   tasksList: 'tasks:list',
   tasksApprove: 'tasks:approve',
   tasksSkip: 'tasks:skip',
+  tasksDraft: 'tasks:draft',
+  tasksSaveDraft: 'tasks:save-draft',
+  tasksSubmit: 'tasks:submit',
 
   notificationsList: 'notifications:list',
   notificationsMarkRead: 'notifications:mark-read',
@@ -234,6 +237,9 @@ export interface AppApi {
   listTasks: () => Promise<AssignmentTask[]>
   approveTask: (id: string) => Promise<AssignmentTask | null>
   skipTask: (id: string) => Promise<AssignmentTask | null>
+  draftTask: (id: string) => Promise<AssignmentTask | null>
+  saveTaskDraft: (id: string, content: string) => Promise<AssignmentTask | null>
+  submitTask: (id: string) => Promise<AssignmentTask | null>
 
   listNotifications: () => Promise<NotificationItem[]>
   markNotificationRead: (id: string) => Promise<NotificationItem[]>

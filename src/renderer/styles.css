@@ -4308,3 +4308,19 @@ select.input:focus {
 .dawn-state { display: flex; flex-direction: column; align-items: center; gap: 8px; margin: 0 auto 10px; }
 .dawn-state-stage { --dz-zoom: 1; }
 .dawn-state-label { font-size: 12px; color: var(--muted); }
+
+/* 作业草稿面板：题干、编辑器、三审三校明细、提交记录 */
+.draft-panel { margin: 10px 0 4px; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: rgba(255, 255, 255, 0.02); }
+.draft-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.draft-label { font-size: 12px; color: var(--muted); }
+.draft-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.draft-brief { margin-top: 10px; padding: 8px 10px; border-left: 2px solid var(--jade); background: rgba(27, 167, 132, 0.07); font-size: 12px; color: var(--silver); line-height: 1.6; }
+.draft-editor { margin-top: 10px; width: 100%; min-height: 220px; resize: vertical; padding: 12px; border-radius: 8px; border: 1px solid var(--line-strong); background: rgba(0, 0, 0, 0.24); color: var(--silver); font-family: inherit; font-size: 13px; line-height: 1.75; outline: none; }
+.draft-editor:focus-visible { border-color: rgba(27, 167, 132, 0.6); box-shadow: 0 0 0 3px rgba(27, 167, 132, 0.12); }
+.draft-passes { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.draft-passes li { display: grid; grid-template-columns: 108px 60px 1fr; align-items: baseline; gap: 8px; font-size: 12px; color: var(--muted); }
+.draft-passes li strong { color: var(--silver); font-weight: 600; }
+.draft-passes li em { font-style: normal; color: var(--muted); }
+.draft-passes li.failed em { color: var(--crimson-bright); }
+.draft-submission { margin-top: 10px; font-size: 12px; color: var(--gold); }
+.draft-hint { margin-top: 8px; font-size: 12px; color: var(--crimson-bright); }

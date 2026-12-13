@@ -87,6 +87,28 @@ export interface ReviewPass {
   note?: string
 }
 
+/** 一份作业草稿。content 是可直接提交的正文，steps 记录怎么来的，便于回溯。 */
+export interface TaskDraft {
+  content: string
+  /** stdin 来源：题干原文摘要 */
+  promptExcerpt: string
+  generatedAt: string
+  model?: string
+  /** 生成方式：llm 真实模型 / template 无模型时的骨架回退 */
+  origin: 'llm' | 'template'
+  /** 人工改过的次数 */
+  edits: number
+}
+
+/** 一次提交的尝试与结果。 */
+export interface TaskSubmission {
+  status: 'submitting' | 'succeeded' | 'failed' | 'unknown'
+  receiptId?: string
+  message: string
+  attemptedAt: string
+  channel?: string
+}
+
 export interface AssignmentTask {
   id: string
   courseId: number
@@ -103,6 +125,10 @@ export interface AssignmentTask {
   needsUser?: boolean
   note?: string
   url?: string
+  /** 作业要求原文（从 LMS 页面抓到的题干），草稿据此生成 */
+  brief?: string
+  draft?: TaskDraft
+  submission?: TaskSubmission
 }
 
 export interface CredentialStatus {
@@ -199,6 +225,14 @@ export interface AppSettings {
   messageWorkerThreads: number
   messageIncrementalSync: boolean
   captchaBackend: 'auto' | 'cpu' | 'cuda' | 'openvino'
+  /** 草稿生成用的模型接口（OpenAI 兼容 /chat/completions），默认本机 Magpie 网关 */
+  llmBaseUrl: string
+  llmModel: string
+  llmApiKey: string
+  /** LMS 交作业的接口模板，{activityId} 会被替换；留空表示只用人工确认通道 */
+  lmsSubmitEndpoint: string
+  /** 允许在期望状态到达时自动生成草稿（仍然需要人工确认才提交） */
+  autoDraft: boolean
 }
 
 export interface LmsSyncResult {

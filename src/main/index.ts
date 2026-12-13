@@ -472,6 +472,18 @@ function registerIpc(): void {
   registerHandler(IPC.tasksList, noInput, () => store.listTasks())
   registerHandler(IPC.tasksApprove, asId, (id) => taskEngine.approve(id))
   registerHandler(IPC.tasksSkip, asId, (id) => taskEngine.skip(id))
+  registerHandler(IPC.tasksDraft, asId, (id) => taskEngine.draftTask(id), { timeoutMs: 180_000 })
+  registerHandler(
+    IPC.tasksSaveDraft,
+    (raw) => {
+      const input = raw as { id?: unknown; content?: unknown }
+      const id = asString(input?.id, '任务 ID', { min: 1, max: 200 })
+      const content = asString(input?.content, '草稿正文', { min: 1, max: 60_000 })
+      return { id, content }
+    },
+    (input) => taskEngine.saveDraft(input.id, input.content)
+  )
+  registerHandler(IPC.tasksSubmit, asId, (id) => taskEngine.submit(id), { timeoutMs: 180_000 })
 
   registerHandler(IPC.notificationsList, noInput, () => store.listNotifications())
   registerHandler(IPC.notificationsMarkRead, asId, (id) => {

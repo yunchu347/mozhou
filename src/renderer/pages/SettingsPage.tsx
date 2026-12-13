@@ -530,6 +530,38 @@ export function SettingsPage({
         <div className="card card-pad">
           <div className="card-head">
             <div>
+              <div className="card-title">作业草稿与提交</div>
+              <div className="card-note">草稿走本机模型，提交只认 LMS 返回的提交标记；没配置接口就开人工窗口，不伪造回执</div>
+            </div>
+          </div>
+          <div className="form-stack">
+            <label className="switch-row">
+              <span><strong>自动生成草稿</strong><small>发现作业冷却结束后自动生成并三审三校，仍要你确认才提交</small></span>
+              <input type="checkbox" checked={settings.autoDraft} onChange={(event) => void patch('autoDraft', event.target.checked)} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">模型接口</span>
+              <input className="input mono" defaultValue={settings.llmBaseUrl} onChange={(event) => schedulePatch('llmBaseUrl', event.target.value)} placeholder="http://127.0.0.1:3425/v1" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">模型名</span>
+              <input className="input mono" defaultValue={settings.llmModel} onChange={(event) => schedulePatch('llmModel', event.target.value)} placeholder="auto/deepseek-v4.1-flash" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">模型 Key</span>
+              <input className="input mono" type="password" defaultValue={settings.llmApiKey} onChange={(event) => schedulePatch('llmApiKey', event.target.value)} placeholder="本机网关可留空" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">LMS 提交接口</span>
+              <input className="input mono" defaultValue={settings.lmsSubmitEndpoint} onChange={(event) => schedulePatch('lmsSubmitEndpoint', event.target.value)} placeholder="/api/activities/{activityId}/submissions，留空=人工窗口" />
+            </label>
+            <div className="notice">接口模板里的 <code>{'{activityId}'}</code> 会替换成任务的活动 ID。留空时点「提交」会打开 LMS 作业页并把草稿填进编辑器，由你自己点提交。</div>
+          </div>
+        </div>
+
+        <div className="card card-pad">
+          <div className="card-head">
+            <div>
               <div className="card-title">关于与维护</div>
               <div className="card-note">版本、日志与更新检查</div>
             </div>
