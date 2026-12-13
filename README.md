@@ -55,6 +55,19 @@
 - 办事大厅：54 项服务全部保留，表单提交仍走三审三校 + 用户确认。
 - 统一 IPC：45 个通道，全部有输入校验、超时、错误码和结构化返回，详见 [docs/IPC.md](docs/IPC.md)。
 
+## 从源码开始（克隆后第一次）
+
+仓库只放源码与构建描述，不含安装包、`node_modules`、Python `.venv` 和 sidecar exe。克隆后按序补齐：
+
+```bash
+git clone https://github.com/yunchu347/mozhou.git
+cd mozhou
+pnpm install                      # 依赖由 pnpm-lock.yaml 锁定，可复现
+pwsh -File scripts/fetch-sidecars.ps1   # 取两个 sidecar exe（需 gh auth login）
+```
+
+`scripts/fetch-sidecars.ps1` 从 Release 附件下载 `captcha_server.exe`（约 166 MB）和 `campus_login.exe`（约 7.8 MB）。不下载也能构建运行，只是验证码识别和校园网自动重登会回退（前者人工输入、后者手动登录）。重建 exe 的方法见 [sidecars/README.md](sidecars/README.md)。
+
 ## 开发
 
 ```bash
