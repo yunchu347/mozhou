@@ -179,7 +179,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_sidecars.ps1
 - `LmsAdapter`：课程/作业/测验适配
 - `CnkiAdapter`：知网检索、PDF、引用
 - `CampusAdapter`：Dr.COM 登录与守护
-- `MessageBridge`：QQ/微信/通用 JSONL 消息桥接
+- `MessageBridge`：QQ/微信/Telegram/通用 JSONL 消息桥接
 
 新增系统只注册适配器，不改主框架。
 
@@ -193,7 +193,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_sidecars.ps1
 | 微信 | WeChatWatcher JSONL | 是 | 否 | 不注入、不解密，只读用户指定输出目录 |
 | 飞书 | Webhook / 事件订阅 | 预留 | 预留 | 统一消息结构，另加适配器即可 |
 | 钉钉 | Stream 模式 | 预留 | 预留 | 同上 |
-| Telegram | Bot API | 预留 | 预留 | 同上 |
+| Telegram | Bot API 长轮询 | 是 | 是 | Token 存 Windows DPAPI 加密库，按设置间隔拉取 |
 | 邮件 | IMAP / SMTP | 预留 | 预留 | 发送前必须人工确认 |
 | 通用 | JSONL / HTTP | 预留 | 预留 | 任何系统按统一 JSON 推送 |
 

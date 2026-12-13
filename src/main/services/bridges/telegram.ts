@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type {
   BridgeStatus,
   ChatMessage,
@@ -93,6 +94,15 @@ interface TelegramUpdate {
 interface PersistedOffset {
   lastOffset: number
   lastSyncAt?: string
+  /** token 的 SHA-256 前 16 位，只用于识别轮换，不是 token 本身。 */
+  tokenFingerprint?: string
+  /** 上次 getMe 拿到的 bot id；指纹缺失的旧数据也能靠它识别换 bot。 */
+  botId?: number
+}
+
+/** 生成不可逆的 token 指纹，避免把 token 本身写进 bridge kv 或日志。 */
+function fingerprintToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex').slice(0, 16)
 }
 
 function chatKind(chat: TelegramChat): ThreadKind {
@@ -148,6 +158,7 @@ export class TelegramBridge implements MessageBridge {
   readonly write = true
   private lastSyncAt?: string
   private cachedBotId?: number
+  private tokenFingerprint?: string
   private lastState: BridgeStatus['connection'] = 'not-configured'
   private lastMessage = '尚未配置 Telegram Bot Token'
 
@@ -162,6 +173,11 @@ export class TelegramBridge implements MessageBridge {
     const raw = Number(this.context.getSettings().telegramPollIntervalSec)
     if (!Number.isFinite(raw)) return DEFAULT_POLL_INTERVAL
     return Math.max(5, Math.min(300, Math.round(raw)))
+  }
+
+  /** 供 MessageService 按桥接自身的节奏调度 Telegram 自动同步。 */
+  syncIntervalSec(): number {
+    return this.pollIntervalSec()
   }
 
   private timeoutSec(): number {
@@ -201,14 +217,19 @@ export class TelegramBridge implements MessageBridge {
         signal: AbortSignal.timeout((this.timeoutSec() + 5) * 1000)
       })
     } catch (error) {
-      // Never leak the token-bearing URL in the message.
-      throw new Error(`Telegram 网络请求失败：${error instanceof Error ? error.message : '未知错误'}`)
+      // 只保留错误类型与机器错误码：原始 message 可能带 token 的 URL。
+      const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined
+      const reason = code && /^[A-Z0-9_]+$/.test(code) ? code : error instanceof Error ? error.name : '未知错误'
+      throw new Error(`Telegram 网络请求失败：${reason}`)
     }
     const payload = asRecord(await response.json().catch(() => ({})))
     if (!response.ok || payload.ok === false) {
       const description = firstText(payload.description, `HTTP ${response.status}`)
       // Telegram echoes the token in some error strings; scrub the URL form.
-      const safe = description.replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<token>')
+      const safe = description
+        .split(token)
+        .join('<token>')
+        .replace(/bot\d+:[A-Za-z0-9_-]+/g, 'bot<token>')
       throw new Error(`Telegram API 返回错误：${safe}`)
     }
     return payload.result as T
@@ -247,6 +268,20 @@ export class TelegramBridge implements MessageBridge {
       }
     }
 
+    const fingerprint = fingerprintToken(token)
+    let persisted = this.loadOffset()
+    const tokenRotated =
+      (persisted.tokenFingerprint !== undefined && persisted.tokenFingerprint !== fingerprint) ||
+      (this.tokenFingerprint !== undefined && this.tokenFingerprint !== fingerprint)
+    if (tokenRotated) {
+      // Token 换过之后旧的 getMe 结果与 offset 都属于上一个 bot：方向判定会错，
+      // getUpdates 也会从旧 offset 空转，所以两者一起清零并重写 bridge kv。
+      this.cachedBotId = undefined
+      persisted = { lastOffset: 0 }
+      this.saveOffset({ lastOffset: 0, tokenFingerprint: fingerprint })
+    }
+    this.tokenFingerprint = fingerprint
+
     let botId: number | undefined
     try {
       botId = await this.ensureBotId()
@@ -262,7 +297,13 @@ export class TelegramBridge implements MessageBridge {
       }
     }
 
-    const persisted = this.loadOffset()
+    if (persisted.botId !== undefined && botId !== undefined && persisted.botId !== botId) {
+      // 兼容旧版本 KV（没有 token 指纹）或指纹丢失的情况：bot id 变了，
+      // 说明 token 已换，旧 offset 不能再用于新 bot。
+      persisted = { lastOffset: 0 }
+      this.saveOffset({ lastOffset: 0, tokenFingerprint: this.tokenFingerprint, botId })
+    }
+
     const isInitial = persisted.lastOffset === 0
     const offset = persisted.lastOffset > 0 ? persisted.lastOffset : undefined
 
@@ -340,7 +381,12 @@ export class TelegramBridge implements MessageBridge {
 
     const nextOffset = maxUpdateId >= 0 ? maxUpdateId + 1 : persisted.lastOffset
     this.lastSyncAt = new Date().toISOString()
-    this.saveOffset({ lastOffset: nextOffset, lastSyncAt: this.lastSyncAt })
+    this.saveOffset({
+      lastOffset: nextOffset,
+      lastSyncAt: this.lastSyncAt,
+      tokenFingerprint: this.tokenFingerprint,
+      botId
+    })
 
     // Unread accounting lives in the store: it only counts a message when the
     // thread already existed before this snapshot (existingThreads check) and

@@ -70,7 +70,7 @@ VERDICT { "viewerFrame": true, "detail": { "bodyChildren": 3, "bodyHTMLlen": 223
 
 **采用 Electron 内置 Chromium PDF viewer。** 不引入 `pdfjs-dist`。
 
-- 打开方式：独立 `BrowserWindow`（`pdfWindow.ts`）→ `webPreferences.plugins = true` → `loadURL('file://' + encodePath(pdf))`。
+- 打开方式：独立 `BrowserWindow`（`pdf.ts`）→ `webPreferences.plugins = true` → `loadURL(pathToFileURL(pdf).toString())`。
 - 安全配置（详见 `src/main/services/pdf.ts` 与 `scripts/check-pdf.mjs`）：
   - `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`、不注入 preload；
   - `setWindowOpenHandler(() => ({ action:'deny' }))` 禁止新窗口；

@@ -12,13 +12,14 @@
  *   - 目录外拒绝
  *   - IPC 合约 pdf:list / pdf:open / pdf:pick 三处（contracts/main/preload）+ 校验器存在
  *
- * It also exercises the pure guard logic in `src/main/security.ts` by replicating
- * its exact checks against sample inputs, so a boundary case that the static
- * regex misses still fails here.
+ * It also compiles and imports the real `src/main/security.ts` guard functions
+ * and runs sample inputs through them, so a boundary case that the static regex
+ * misses still fails here.
  */
 import { readFileSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const read = (file) => readFileSync(resolve(root, file), 'utf8')
@@ -87,40 +88,34 @@ check('PdfReaderPage 有空态', /className="empty"/.test(renderer))
 check('PdfReaderPage 有错误态', /className="notice notice-danger"/.test(renderer))
 check('App 路由挂载 pdf 页', /page === 'pdf'\s*\?\s*<PdfReaderPage/.test(app))
 
-// --- 5. 语义复核：按安全模块的规则复算边界样例 ---
-// 复刻 isPdfPath / isUnder / isAllowedPdfPath 的判定，输入硬编码样例，验证：
-// 非 PDF 拒绝、`..` 穿越拒绝、目录外拒绝、目录内 PDF 放行、超限判定。
+// --- 5. 语义复核：直接编译并导入真实 security.ts，不再复制守卫逻辑 ---
+const compiledSecurity = ts.transpileModule(security, {
+  compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }
+}).outputText
+const securityModule = await import(
+  `data:text/javascript;base64,${Buffer.from(compiledSecurity, 'utf8').toString('base64')}`
+)
+const { isAllowedPdfPath, isPdfPath, isOversizedPdf, MAX_PDF_BYTES } = securityModule
+check('真实 security.ts 可编译导入', typeof isAllowedPdfPath === 'function' && typeof isPdfPath === 'function' && typeof isOversizedPdf === 'function')
+check('真实 MAX_PDF_BYTES 为 100MB', MAX_PDF_BYTES === 100 * 1024 * 1024)
+
 const sampleRoots = [resolve('/dl'), resolve('/dl/Mozhou')]
-const isUnder = (r, t) => {
-  const n = resolve(t)
-  const rr = resolve(r)
-  return n === rr || n.startsWith(`${rr}${sep}`)
-}
-const isPdf = (p) => p.toLowerCase().endsWith('.pdf')
-const allowed = (t, roots) => {
-  if (typeof t !== 'string' || !t) return false
-  if (!isPdf(t)) return false
-  const n = resolve(t)
-  if (n.split(/[\\/]+/).includes('..')) return false
-  return roots.some((r) => isUnder(r, n))
-}
 const pathSep = sep
 const cases = [
-  ['目录内 PDF 放行', allowed(`${sampleRoots[0]}${pathSep}paper.pdf`, sampleRoots), true],
-  ['Mozhou 子目录 PDF 放行', allowed(`${sampleRoots[0]}${pathSep}Mozhou${pathSep}a.PDF`, sampleRoots), true],
-  ['非 PDF 拒绝', allowed(`${sampleRoots[0]}${pathSep}note.txt`, sampleRoots), false],
-  ['无扩展名拒绝', allowed(`${sampleRoots[0]}${pathSep}file`, sampleRoots), false],
-  ['.. 穿越拒绝', allowed(`${sampleRoots[0]}${pathSep}..${pathSep}etc${pathSep}x.pdf`, sampleRoots), false],
-  ['目录外绝对路径拒绝', allowed(resolve('/other/x.pdf'), sampleRoots), false],
-  ['空路径拒绝', allowed('', sampleRoots), false]
+  ['目录内 PDF 放行', isAllowedPdfPath(`${sampleRoots[0]}${pathSep}paper.pdf`, sampleRoots), true],
+  ['Mozhou 子目录 PDF 放行', isAllowedPdfPath(`${sampleRoots[0]}${pathSep}Mozhou${pathSep}a.PDF`, sampleRoots), true],
+  ['非 PDF 拒绝', isAllowedPdfPath(`${sampleRoots[0]}${pathSep}note.txt`, sampleRoots), false],
+  ['无扩展名拒绝', isAllowedPdfPath(`${sampleRoots[0]}${pathSep}file`, sampleRoots), false],
+  ['.. 穿越拒绝', isAllowedPdfPath(`${sampleRoots[0]}${pathSep}..${pathSep}etc${pathSep}x.pdf`, sampleRoots), false],
+  ['目录外绝对路径拒绝', isAllowedPdfPath(resolve('/other/x.pdf'), sampleRoots), false],
+  ['空路径拒绝', isAllowedPdfPath('', sampleRoots), false]
 ]
 for (const [name, actual, expected] of cases) {
   check(`边界样例：${name}`, actual === expected, `expected ${expected} got ${actual}`)
 }
-const oversized = (b) => !Number.isFinite(b) || b > 100 * 1024 * 1024
-check('边界样例：超限拒绝', oversized(101 * 1024 * 1024) === true)
-check('边界样例：临界内放行', oversized(100 * 1024 * 1024) === false)
-check('边界样例：非法体积拒绝', oversized(Number.NaN) === true)
+check('边界样例：超限拒绝', isOversizedPdf(101 * 1024 * 1024) === true)
+check('边界样例：临界内放行', isOversizedPdf(100 * 1024 * 1024) === false)
+check('边界样例：非法体积拒绝', isOversizedPdf(Number.NaN) === true)
 
 if (failures.length) {
   console.error('pdf assertions FAILED:')

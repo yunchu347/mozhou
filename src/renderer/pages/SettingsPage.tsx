@@ -611,7 +611,7 @@ export function SettingsPage({
           <div className="card-head">
             <div>
               <div className="card-title">消息桥接</div>
-              <div className="card-note">QQ / 微信可接；飞书、钉钉、Telegram、邮件和 Webhook 留有扩展位</div>
+              <div className="card-note">QQ / 微信 / Telegram 可接；飞书、钉钉、邮件和 Webhook 留有扩展位</div>
             </div>
             <button className="btn btn-mini btn-ghost" onClick={() => void testBridge()}>测试 QQ</button>
           </div>

@@ -177,7 +177,7 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 | 键 | 默认 | 说明 |
 | --- | --- | --- |
 | `telegramBridgeEnabled` | `false` | 关闭时桥接状态为「未配置」，不发起网络请求 |
-| `telegramPollIntervalSec` | `20` | 轮询节奏（5–300 秒），作状态提示与手动同步节流 |
+| `telegramPollIntervalSec` | `20` | Telegram 自动同步节奏（5–300 秒），控制 getUpdates 调用间隔 |
 | `telegramPollTimeoutSec` | `25` | `getUpdates` 长轮询超时（5–60 秒） |
 
 ### 收发逻辑
@@ -185,6 +185,7 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 - **getMe**：取 bot `id`，据此判定发送方向——`from.id == bot id` 为 `out`，其余为 `in`。
 - **getUpdates**：带 `offset` 长轮询，一次最多 100 条；处理完把 `offset` 推进到 `max(update_id)+1` 并**持久化**（`store.setBridgeKv('telegram_bridge_offset', …)`，存在 settings 表的 `bridge_kv:` 命名空间，不混入 AppSettings）。
 - **offset 持久化**：不走 `message_sync_state`（那张表按 thread 建键，首轮零新消息会丢 offset），改用独立 KV，重启后从上次 offset 继续，避免重复消费/漏消息。
+- **Token 轮换**：KV 中同时保存 token 的 SHA-256 前 16 位指纹；指纹变化时清空 `cachedBotId` 与 `lastOffset` 并重写 KV，避免沿用旧 bot 的方向判定或从旧 offset 空转。
 - **会话 id**：`telegram:private:<chatId>` / `telegram:group:<chatId>`（supergroup、channel 归到 group/channel 的 kind）。`chat.id` 是分会话键。
 - **kind 映射**：`photo→image`、`document→file`、`audio/voice→audio`、`video/animation→video`、`sticker→other`、`text/caption→text`。
 - **未读**：由 store 的既有线程判定承担——首轮 backfill 时线程尚不存在，不计未读；后续增量只把新出现的 `in` 消息计入未读。
@@ -201,7 +202,6 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 ```text
 inbox/feishu-2026-12-11.jsonl
 inbox/dingtalk-2026-12-11.jsonl
-inbox/telegram-2026-12-11.jsonl
 ```
 
 每行一条统一 JSON：
