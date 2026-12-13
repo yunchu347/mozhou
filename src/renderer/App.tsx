@@ -27,6 +27,7 @@ import { MessagesPage } from './pages/MessagesPage'
 import { NotificationsPage } from './pages/NotificationsPage'
 import { MotionLabPage } from './pages/MotionLabPage'
 import { SettingsPage } from './pages/SettingsPage'
+import { AuditPage } from './pages/AuditPage'
 import { WebWorkspace } from './pages/WebWorkspace'
 import { Onboarding } from './pages/Onboarding'
 
@@ -369,6 +370,7 @@ export default function App() {
                   onBack={() => setPage(webBackPage)}
                 />
               ) : null}
+              {page === 'audit' ? <AuditPage /> : null}
               {page === 'settings' ? (
                 <SettingsPage
                   bootstrap={bootstrap}

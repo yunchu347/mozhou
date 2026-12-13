@@ -20,6 +20,7 @@ import type {
   MessageThreadView
 } from '../../shared/messaging'
 import type { TimetableSnapshot } from '../../shared/timetable'
+import type { AuditLogEntry } from '../../shared/contracts'
 import { logWarn } from './logger'
 
 type DatabaseInstance = {
@@ -103,7 +104,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   llmModel: 'auto/deepseek-v4.1-flash',
   llmApiKey: '',
   lmsSubmitEndpoint: '',
-  autoDraft: true
+  autoDraft: true,
+  githubToken: ''
 }
 
 export class Store {
@@ -1047,6 +1049,35 @@ export class Store {
       detail,
       new Date().toISOString()
     )
+  }
+
+  /** 审计日志只读视图：按时间倒序分页，可按动作前缀过滤（如 "task."）。 */
+  listAuditLogs(options: { limit?: number; offset?: number; actionPrefix?: string } = {}): AuditLogEntry[] {
+    const limit = Math.min(Math.max(1, options.limit ?? 100), 500)
+    const offset = Math.max(0, options.offset ?? 0)
+    const prefix = (options.actionPrefix ?? '').trim()
+    const rows = prefix
+      ? this.db.prepare(
+          'SELECT id, action, target, detail, created_at FROM audit_logs WHERE action LIKE ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
+        ).all(`${prefix}%`, limit, offset)
+      : this.db.prepare(
+          'SELECT id, action, target, detail, created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
+        ).all(limit, offset)
+    return (rows as Array<Record<string, unknown>>).map((row) => ({
+      id: String(row.id),
+      action: String(row.action),
+      target: String(row.target),
+      detail: row.detail ? String(row.detail) : '',
+      createdAt: String(row.created_at)
+    }))
+  }
+
+  countAuditLogs(actionPrefix = ''): number {
+    const prefix = actionPrefix.trim()
+    const row = prefix
+      ? this.db.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE action LIKE ?').get(`${prefix}%`) as { n: number }
+      : this.db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }
+    return Number(row?.n ?? 0)
   }
 
   snapshotTo(path: string): void {

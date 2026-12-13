@@ -36,6 +36,7 @@ export function Sidebar({
     { id: 'messages', label: '消息中心', icon: 'chat', badge: messages },
     { id: 'notifications', label: '提醒中心', icon: 'alert', badge: unread },
     { id: 'motion', label: '动效组件库', icon: 'sparkle' },
+    { id: 'audit', label: '操作记录', icon: 'beaker' },
     { id: 'settings', label: '设置', icon: 'settings' }
   ]
 

@@ -41,6 +41,10 @@ export const IPC = {
   appOpenPath: 'app:open-path',
   appOpenLogs: 'app:open-logs',
   appCheckUpdate: 'app:check-update',
+  appDownloadUpdate: 'app:download-update',
+  appInstallUpdate: 'app:install-update',
+  appUpdateProgress: 'app:update-progress',
+  auditList: 'audit:list',
   appDiagnostics: 'app:diagnostics',
   backupList: 'backup:list',
   backupCreate: 'backup:create',
@@ -190,6 +194,29 @@ export interface UpdateInfo {
   message: string
   version?: string
   checkedAt: string
+  releaseUrl?: string
+  releaseNotes?: string
+  installerName?: string
+}
+
+export interface AuditLogEntry {
+  id: string
+  action: string
+  target: string
+  detail: string
+  createdAt: string
+}
+
+export interface AuditPage {
+  items: AuditLogEntry[]
+  total: number
+}
+
+export interface UpdateProgress {
+  phase: 'downloading' | 'verifying' | 'ready'
+  received: number
+  total: number
+  path?: string
 }
 
 export interface WindowState {
@@ -215,6 +242,10 @@ export interface AppApi {
   openPath: (path: string) => Promise<string>
   openLogs: () => Promise<string>
   checkForUpdates: () => Promise<UpdateInfo>
+  downloadUpdate: () => Promise<UpdateProgress>
+  installUpdate: () => Promise<string>
+  getUpdateProgress: () => Promise<UpdateProgress | null>
+  listAuditLogs: (query: { limit?: number; offset?: number; actionPrefix?: string }) => Promise<AuditPage>
   getDiagnostics: () => Promise<DiagnosticsSnapshot>
   listBackups: () => Promise<BackupInfo[]>
   createBackup: () => Promise<BackupInfo>

@@ -347,7 +347,21 @@ function registerIpc(): void {
     if (error) throw new MozhouError('INTERNAL_ERROR', error)
     return getLogsPath()
   })
-  registerHandler(IPC.appCheckUpdate, noInput, () => updates.check(), { timeoutMs: 8_000 })
+  registerHandler(IPC.appCheckUpdate, noInput, () => updates.check(), { timeoutMs: 20_000 })
+  registerHandler(IPC.appDownloadUpdate, noInput, () => updates.download(), { timeoutMs: 900_000 })
+  registerHandler(IPC.appInstallUpdate, noInput, () => updates.install(), { timeoutMs: 20_000 })
+  registerHandler(IPC.appUpdateProgress, noInput, () => updates.getProgress() ?? null)
+  registerHandler(
+    IPC.auditList,
+    (raw) => {
+      const input = (raw ?? {}) as Record<string, unknown>
+      const limit = Math.min(Math.max(1, Number(input.limit) || 100), 500)
+      const offset = Math.max(0, Number(input.offset) || 0)
+      const actionPrefix = String(input.actionPrefix ?? '').slice(0, 80)
+      return { limit, offset, actionPrefix }
+    },
+    (query) => ({ items: store.listAuditLogs(query), total: store.countAuditLogs(query.actionPrefix) })
+  )
   registerHandler(IPC.backupList, noInput, () => backups.list())
   registerHandler(IPC.backupCreate, noInput, () => {
     const info = backups.create()
@@ -582,7 +596,7 @@ app.whenReady().then(async () => {
   taskEngine = new TaskEngine(store, lms, notifier)
   sessionKeeper = new SessionKeeper(store, campus)
   messages = new MessageService(store, () => store.getSettings(), (host) => vault.get(host)?.password, notifier)
-  updates = new UpdateService()
+  updates = new UpdateService(() => store.getSettings().githubToken)
   ehallForm = new EhallFormService(store, vault, captcha)
   jwgl = new JwglService(store, vault, captcha)
   trayService = new TrayService({

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { AppSettings, BootstrapPayload, CredentialStatus } from '../../shared/types'
-import type { BridgeHealth, RuntimeInfo, UpdateInfo, BackupInfo, DiagnosticsSnapshot } from '../../shared/contracts'
+import type { BridgeHealth, RuntimeInfo, UpdateInfo, UpdateProgress, BackupInfo, DiagnosticsSnapshot } from '../../shared/contracts'
 import type { BridgeStatus } from '../../shared/messaging'
 import type { LlbotStatus } from '../../shared/llbot'
 import type { HardwareInfo, WorkerStats } from '../../shared/hardware'
@@ -174,6 +174,44 @@ export function SettingsPage({
         message: error instanceof Error ? error.message : String(error),
         checkedAt: new Date().toISOString()
       })
+    }
+  }
+
+  const [dl, setDl] = useState<UpdateProgress | null>(null)
+  const [dlError, setDlError] = useState('')
+  const [installing, setInstalling] = useState(false)
+
+  // 下载期间每 500ms 读一次进度；下载是主进程在跑，渲染端只轮询。
+  useEffect(() => {
+    if (dl?.phase === 'downloading') {
+      const timer = window.setInterval(() => {
+        void window.mozhou.getUpdateProgress().then((next) => { if (next) setDl(next) })
+      }, 500)
+      return () => window.clearInterval(timer)
+    }
+    return undefined
+  }, [dl?.phase])
+
+  const downloadUpdate = async () => {
+    setDlError('')
+    setDl({ phase: 'downloading', received: 0, total: 0 })
+    try {
+      const result = await window.mozhou.downloadUpdate()
+      setDl(result)
+    } catch (error) {
+      setDl(null)
+      setDlError(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const installUpdate = async () => {
+    setInstalling(true)
+    setDlError('')
+    try {
+      await window.mozhou.installUpdate()
+    } catch (error) {
+      setInstalling(false)
+      setDlError(error instanceof Error ? error.message : String(error))
     }
   }
 
@@ -556,6 +594,10 @@ export function SettingsPage({
               <input className="input mono" defaultValue={settings.lmsSubmitEndpoint} onChange={(event) => schedulePatch('lmsSubmitEndpoint', event.target.value)} placeholder="/api/activities/{activityId}/submissions，留空=人工窗口" />
             </label>
             <div className="notice">接口模板里的 <code>{'{activityId}'}</code> 会替换成任务的活动 ID。留空时点「提交」会打开 LMS 作业页并把草稿填进编辑器，由你自己点提交。</div>
+            <label className="form-row">
+              <span className="form-label">GitHub Token</span>
+              <input className="input mono" type="password" defaultValue={settings.githubToken} onChange={(event) => schedulePatch('githubToken', event.target.value)} placeholder="只读 repo scope，用于私有仓库拉更新" />
+            </label>
           </div>
         </div>
 
@@ -578,9 +620,35 @@ export function SettingsPage({
             </div>
             <div className="form-row">
               <span className="form-label">更新检查</span>
-              <button className="btn btn-mini btn-ghost" onClick={() => void checkUpdate()}>检查更新</button>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                <button className="btn btn-mini btn-ghost" onClick={() => void checkUpdate()} disabled={dl?.phase === 'downloading'}>检查更新</button>
+                {update?.status === 'available' ? (
+                  <button className="btn btn-mini btn-jade" onClick={() => void downloadUpdate()} disabled={dl?.phase === 'downloading'}>
+                    下载更新
+                  </button>
+                ) : null}
+              </div>
             </div>
             {update ? <div className={`notice ${update.status === 'error' ? 'notice-danger' : ''}`}>{update.message}</div> : null}
+            {dl?.phase === 'downloading' ? (
+              <div className="update-progress">
+                <div className="progress"><span style={{ width: `${dl.total ? Math.min(100, Math.round((dl.received / dl.total) * 100)) : 8}%` }} /></div>
+                <div className="status-line">
+                  <span>下载中</span>
+                  <span className="mono">{(dl.received / 1048576).toFixed(1)} / {dl.total ? (dl.total / 1048576).toFixed(1) : '?'} MB</span>
+                </div>
+              </div>
+            ) : null}
+            {dl?.phase === 'verifying' ? <div className="notice">下载完成，正在校验 SHA256…</div> : null}
+            {dl?.phase === 'ready' ? (
+              <div className="form-row">
+                <span className="form-label">安装包已就绪（校验通过）</span>
+                <button className="btn btn-mini btn-jade" onClick={() => void installUpdate()} disabled={installing}>
+                  {installing ? '正在启动安装…' : '立即安装'}
+                </button>
+              </div>
+            ) : null}
+            {dlError ? <div className="notice notice-danger">{dlError}</div> : null}
           </div>
         </div>
       </div>

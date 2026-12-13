@@ -12,6 +12,7 @@ export type AppPage =
   | 'messages'
   | 'notifications'
   | 'motion'
+  | 'audit'
   | 'settings'
   | 'web'
 
@@ -233,6 +234,8 @@ export interface AppSettings {
   lmsSubmitEndpoint: string
   /** 允许在期望状态到达时自动生成草稿（仍然需要人工确认才提交） */
   autoDraft: boolean
+  /** 私有仓库拉 Release 用的只读 GitHub Token；留空则只能检查版本、不能下载 */
+  githubToken: string
 }
 
 export interface LmsSyncResult {

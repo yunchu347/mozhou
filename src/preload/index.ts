@@ -8,7 +8,9 @@ import type {
   DiagnosticsSnapshot,
   RuntimeInfo,
   TaskDetail,
-  UpdateInfo
+  UpdateInfo,
+  UpdateProgress,
+  AuditPage
 } from '../shared/contracts'
 import { IPC } from '../shared/contracts'
 import type {
@@ -80,6 +82,10 @@ const api: AppApi = {
   openPath: (path: string): Promise<string> => invoke(IPC.appOpenPath, path),
   openLogs: (): Promise<string> => invoke(IPC.appOpenLogs),
   checkForUpdates: (): Promise<UpdateInfo> => invoke(IPC.appCheckUpdate),
+  downloadUpdate: (): Promise<UpdateProgress> => invoke(IPC.appDownloadUpdate),
+  installUpdate: (): Promise<string> => invoke(IPC.appInstallUpdate),
+  getUpdateProgress: (): Promise<UpdateProgress | null> => invoke(IPC.appUpdateProgress),
+  listAuditLogs: (query: { limit?: number; offset?: number; actionPrefix?: string }): Promise<AuditPage> => invoke(IPC.auditList, query),
   getDiagnostics: (): Promise<DiagnosticsSnapshot> => invoke(IPC.appDiagnostics),
   listBackups: (): Promise<BackupInfo[]> => invoke(IPC.backupList),
   createBackup: (): Promise<BackupInfo> => invoke(IPC.backupCreate),

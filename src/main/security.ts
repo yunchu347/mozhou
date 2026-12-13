@@ -93,3 +93,19 @@ export function sanitizeDownloadName(name: string): string {
 export function isBlockedOpenExtension(path: string): boolean {
   return BLOCKED_OPEN_EXTENSIONS.has(extname(path).toLowerCase())
 }
+
+/** 更新包只认 GitHub 的两个下载域，别的一律不下。 */
+const UPDATE_HOSTS = ['github.com', 'uploads.github.com', 'objects.githubusercontent.com']
+
+export function isAllowedUpdateDownloadUrl(raw: string): boolean {
+  const url = parseHttps(raw)
+  if (!url) return false
+  return UPDATE_HOSTS.includes(url.hostname.toLowerCase())
+}
+
+/** 更新源只认 GitHub API，防设置被改成内网地址往本机灌包。 */
+export function isAllowedUpdateApiUrl(raw: string): boolean {
+  const url = parseHttps(raw)
+  if (!url) return false
+  return url.hostname.toLowerCase() === 'api.github.com'
+}
