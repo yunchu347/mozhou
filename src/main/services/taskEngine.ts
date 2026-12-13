@@ -3,6 +3,7 @@ import { DraftService } from './draft'
 import { LmsService } from './lms'
 import { Notifier } from './notifier'
 import { Store } from './database'
+import { isApprovable, pickApprovable, pickAutoSubmittable } from './autoSubmit'
 
 /**
  * TaskEngine owns only observable state transitions. It never invents review
@@ -46,6 +47,7 @@ export class TaskEngine {
       }
       this.advanceCooldowns(settings.processingDelaySec)
       if (settings.autoDraft) await this.autoDraftPass()
+      if (settings.autoSubmitAfterConfirm) await this.autoSubmitPass()
     } finally {
       this.busy = false
     }
@@ -61,6 +63,17 @@ export class TaskEngine {
       const done = await this.draftTask(task.id).catch(() => null)
       if (!done) continue
       await new Promise((resolve) => setTimeout(resolve, 1500))
+    }
+  }
+
+  /** 自动提交：只处理用户已确认（approved）、三审全过、冷却已过的任务，沿现有 submit 通道走，提交后自动复核。 */
+  private async autoSubmitPass(): Promise<void> {
+    const settings = this.store.getSettings()
+    const candidates = pickAutoSubmittable(this.store.listTasks(), settings, Date.now())
+    for (const task of candidates) {
+      // submit 内部会调 lms.submitText，成功后回执复核，失败/不确定记 unknown。
+      await this.submit(task.id).catch(() => null)
+      await new Promise((resolve) => setTimeout(resolve, 1000))
     }
   }
 
@@ -134,6 +147,27 @@ export class TaskEngine {
     this.store.audit('task.approve', id, `用户确认提交：${task.title}`)
     this.notifier.notify('墨舟 · 已确认', `${task.courseName} · ${task.title} 已进入提交队列`, 'assignment')
     return this.store.listTasks().find((item) => item.id === id) ?? null
+  }
+
+  /**
+   * 一键/批量确认：只处理 awaiting-review 且三审全过的任务。
+   * 用 pickApprovable 做硬过滤，任何一个不满足条件的任务都不会被批量塞进 approved。
+   */
+  approveAll(): { approved: AssignmentTask[]; skipped: number } {
+    const candidates = pickApprovable(this.store.listTasks())
+    const approved: AssignmentTask[] = []
+    for (const task of candidates) {
+      if (!isApprovable(task)) continue
+      this.store.updateTaskStatus(task.id, 'approved', '用户一键确认，进入提交流程')
+      this.store.audit('task.approve', task.id, `批量确认提交：${task.title}`)
+      const next = this.store.listTasks().find((item) => item.id === task.id)
+      if (next) approved.push(next)
+    }
+    const skipped = this.store.listTasks().filter((task) => task.status === 'awaiting-review').length
+    if (approved.length) {
+      this.notifier.notify('墨舟 · 批量确认', `已确认 ${approved.length} 项作业，进入提交队列`, 'assignment', 'lms')
+    }
+    return { approved, skipped }
   }
 
   /** 生成草稿并跑三审三校。全过才进 awaiting-review，否则留在 drafting 等人改。 */

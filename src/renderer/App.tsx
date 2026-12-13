@@ -191,6 +191,21 @@ export default function App() {
     }
   }
 
+  const approveAll = async () => {
+    try {
+      const result = await window.mozhou.approveAllTasks()
+      const ids = new Set(result.approved.map((task) => task.id))
+      setBootstrap((current) =>
+        current
+          ? { ...current, tasks: current.tasks.map((item) => (ids.has(item.id) ? result.approved.find((task) => task.id === item.id) ?? item : item)) }
+          : current
+      )
+      showNotice(`已确认 ${result.approved.length} 项作业${result.skipped ? `，${result.skipped} 项未过审已跳过` : ''}`)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : String(error), 'error')
+    }
+  }
+
   const skip = async (id: string) => {
     try {
       const task = await window.mozhou.skipTask(id)
@@ -349,6 +364,7 @@ export default function App() {
                   onOpenLms={() => void sync()}
                   onOpenTask={(id) => void openTask(id)}
                   onApprove={(id) => void approve(id)}
+                  onApproveAll={approveAll}
                   onSkip={(id) => void skip(id)}
                   onDraft={draftTask}
                   onSaveDraft={saveTaskDraft}

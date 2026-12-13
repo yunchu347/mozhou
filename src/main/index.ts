@@ -526,6 +526,7 @@ function registerIpc(): void {
 
   registerHandler(IPC.tasksList, noInput, () => store.listTasks())
   registerHandler(IPC.tasksApprove, asId, (id) => taskEngine.approve(id))
+  registerHandler(IPC.tasksApproveAll, noInput, () => taskEngine.approveAll())
   registerHandler(IPC.tasksSkip, asId, (id) => taskEngine.skip(id))
   registerHandler(IPC.tasksDraft, asId, (id) => taskEngine.draftTask(id), { timeoutMs: 180_000 })
   registerHandler(

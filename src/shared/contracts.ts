@@ -68,6 +68,7 @@ export const IPC = {
 
   tasksList: 'tasks:list',
   tasksApprove: 'tasks:approve',
+  tasksApproveAll: 'tasks:approve-all',
   tasksSkip: 'tasks:skip',
   tasksDraft: 'tasks:draft',
   tasksSaveDraft: 'tasks:save-draft',
@@ -193,6 +194,12 @@ export interface TaskDetail {
   instructions?: string
 }
 
+/** 一键确认的结果：approved 是本次真正确认的任务，skipped 是仍留在 awaiting-review（未全过审或状态不符）的数量。 */
+export interface ApproveAllResult {
+  approved: AssignmentTask[]
+  skipped: number
+}
+
 export interface BridgeHealth {
   ok: boolean
   url: string
@@ -279,6 +286,7 @@ export interface AppApi {
 
   listTasks: () => Promise<AssignmentTask[]>
   approveTask: (id: string) => Promise<AssignmentTask | null>
+  approveAllTasks: () => Promise<ApproveAllResult>
   skipTask: (id: string) => Promise<AssignmentTask | null>
   draftTask: (id: string) => Promise<AssignmentTask | null>
   saveTaskDraft: (id: string, content: string) => Promise<AssignmentTask | null>
