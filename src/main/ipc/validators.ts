@@ -54,6 +54,7 @@ const SETTING_KEYS = new Set<keyof AppSettings>([
   'theme', 'accent', 'autoLogin', 'autoDetect', 'detectIntervalSec', 'processingDelaySec',
   'notifyToast', 'confirmBeforeSubmit', 'qqBridgeMode', 'qqBridgeUrl', 'qqLocalIndexPath',
   'wechatBridgeEnabled', 'wechatOutputDir', 'futureBridgeDir', 'messageSyncIntervalSec',
+  'telegramBridgeEnabled', 'telegramPollIntervalSec', 'telegramPollTimeoutSec',
   'messageRetentionDays', 'cnkiEntry', 'campusCarrier', 'reduction', 'onboardingDone',
   'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate', 'sectionTimes',
   'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
@@ -116,6 +117,22 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
         patch.messageSyncIntervalSec = Math.round(number)
         break
       }
+      case 'telegramPollIntervalSec': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 5 || number > 300) {
+          throw new MozhouError('VALIDATION_FAILED', 'Telegram 轮询间隔必须在 5 到 300 秒之间')
+        }
+        patch.telegramPollIntervalSec = Math.round(number)
+        break
+      }
+      case 'telegramPollTimeoutSec': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 5 || number > 60) {
+          throw new MozhouError('VALIDATION_FAILED', 'Telegram 长轮询超时必须在 5 到 60 秒之间')
+        }
+        patch.telegramPollTimeoutSec = Math.round(number)
+        break
+      }
       case 'messageRetentionDays': {
         const number = Number(rawValue)
         if (!Number.isFinite(number) || number < 7 || number > 3650) {
@@ -129,6 +146,7 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
       case 'notifyToast':
       case 'confirmBeforeSubmit':
       case 'wechatBridgeEnabled':
+      case 'telegramBridgeEnabled':
       case 'reduction':
       case 'onboardingDone':
       case 'launchAtLogin':

@@ -15,6 +15,7 @@ import type { Notifier } from './notifier'
 import type { BridgeContext, BridgeSnapshot, MessageBridge } from './bridges/types'
 import { QqBridge } from './bridges/qq'
 import { WechatFileBridge } from './bridges/wechat'
+import { TelegramBridge } from './bridges/telegram'
 import { GenericJsonlBridge } from './bridges/generic'
 import { MessageWorkerPool } from '../workers/pool'
 
@@ -75,7 +76,11 @@ export class MessageService {
     this.bridgeContext = context
     this.adapters.set('qq', new QqBridge(context))
     this.adapters.set('wechat', new WechatFileBridge(context))
-    for (const descriptor of BRIDGE_PLATFORMS.filter((item) => item.planned)) {
+    this.adapters.set('telegram', new TelegramBridge(context))
+    // Every remaining planned platform keeps the generic JSONL adapter so data
+    // can be validated before a dedicated adapter exists. Telegram is now a
+    // real Bot API adapter, so it is registered above and skipped here.
+    for (const descriptor of BRIDGE_PLATFORMS.filter((item) => item.planned && item.id !== 'telegram')) {
       this.adapters.set(descriptor.id, new GenericJsonlBridge(context, descriptor.id))
     }
   }

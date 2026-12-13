@@ -2,7 +2,7 @@
 
 ## 目标
 
-消息中心把 QQ、微信和未来的飞书 / 钉钉 / Telegram / 邮件 / 通用 Webhook 统一到一套会话与消息模型里。界面只认 `MessageThread` 和 `ChatMessage`，不关心底层是 OneBot、SQLite 还是 JSONL。
+消息中心把 QQ、微信、Telegram 和未来的飞书 / 钉钉 / 邮件 / 通用 Webhook 统一到一套会话与消息模型里。界面只认 `MessageThread` 和 `ChatMessage`，不关心底层是 OneBot、SQLite 还是 JSONL。
 
 ```
 MessagePage
@@ -14,7 +14,8 @@ MessageService (main)
   │     ├── QqOneBotBridge  → LLBot OneBot 11 HTTP
   │     └── QqLocalBridge   → QQ NT index.sqlite
   ├── WechatFileBridge      → WeChatWatcher JSONL
-  └── 预留适配器（飞书 / 钉钉 / Telegram / 邮件 / Webhook）
+  └── TelegramBridge        → Telegram Bot API long polling
+  └── 预留适配器（飞书 / 钉钉 / 邮件 / Webhook，走 GenericJsonlBridge）
   ↕
 Store (SQLite)
   message_threads / chat_messages / bridge_state
@@ -161,9 +162,41 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 
 也接受 `content`、`msg`、`body`、`create_time`、`msg_type` 等常见别名；半写入的尾行会被跳过，不阻塞下一行。
 
+## Telegram 适配器
+
+`TelegramBridge` 走 Telegram Bot API 长轮询，是继 QQ / 微信之后的第三个真实双向适配器。
+
+### 凭据
+
+- Bot Token 只存 Windows DPAPI 加密库，host id 固定为 `telegram`，token 放在 password 字段（username 用固定占位 `bot`）。
+- 桥接通过 `getToken('telegram')` 读取，绝不写进 `settings`、不进日志、不出现在任何报错原文里（错误信息里的 `bot<token>` 会被抹掉）。
+- 没保存 token 时 `status()` 返回 `not-configured`，`sync()` 直接返回空快照且不抛错；不影响 QQ / 微信 / 其它平台。
+
+### 设置键
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `telegramBridgeEnabled` | `false` | 关闭时桥接状态为「未配置」，不发起网络请求 |
+| `telegramPollIntervalSec` | `20` | 轮询节奏（5–300 秒），作状态提示与手动同步节流 |
+| `telegramPollTimeoutSec` | `25` | `getUpdates` 长轮询超时（5–60 秒） |
+
+### 收发逻辑
+
+- **getMe**：取 bot `id`，据此判定发送方向——`from.id == bot id` 为 `out`，其余为 `in`。
+- **getUpdates**：带 `offset` 长轮询，一次最多 100 条；处理完把 `offset` 推进到 `max(update_id)+1` 并**持久化**（`store.setBridgeKv('telegram_bridge_offset', …)`，存在 settings 表的 `bridge_kv:` 命名空间，不混入 AppSettings）。
+- **offset 持久化**：不走 `message_sync_state`（那张表按 thread 建键，首轮零新消息会丢 offset），改用独立 KV，重启后从上次 offset 继续，避免重复消费/漏消息。
+- **会话 id**：`telegram:private:<chatId>` / `telegram:group:<chatId>`（supergroup、channel 归到 group/channel 的 kind）。`chat.id` 是分会话键。
+- **kind 映射**：`photo→image`、`document→file`、`audio/voice→audio`、`video/animation→video`、`sticker→other`、`text/caption→text`。
+- **未读**：由 store 的既有线程判定承担——首轮 backfill 时线程尚不存在，不计未读；后续增量只把新出现的 `in` 消息计入未读。
+- **sendMessage**：向 `chat_id` 发送纯文本，返回的 `out` 消息直接落库。
+
+### 网络失败
+
+`getMe` / `getUpdates` 任一失败都返回 `connection: 'error'`，`message` 只给安全摘要（不回显 token）；Threads/Messages 置空，不阻断其它适配器。
+
 ## 通用 JSONL 适配器
 
-飞书、钉钉、Telegram、邮件、Webhook 这五个预留平台已经共用一个 `GenericJsonlBridge`，不需要先写代码就能验数据。把文件放进 `futureBridgeDir`（默认 `%APPDATA%\墨舟\bridges\inbox`），文件名用 `<platform>-*.jsonl` 或 `<platform>.*.jsonl`：
+飞书、钉钉、邮件、Webhook 这四个预留平台继续共用一个 `GenericJsonlBridge`，不需要先写代码就能验数据。把文件放进 `futureBridgeDir`（默认 `%APPDATA%\墨舟\bridges\inbox`），文件名用 `<platform>-*.jsonl` 或 `<platform>.*.jsonl`：
 
 ```text
 inbox/feishu-2026-12-11.jsonl
@@ -223,7 +256,7 @@ this.adapters.set('feishu', new FeishuBridge(context))
 | --- | --- | --- |
 | 飞书 | 开放平台事件订阅 + tenant_access_token | 回调校验 `encrypt_key`，事件去重靠 `event_id` |
 | 钉钉 | Stream 模式 | 机器人 Client ID / Secret，回调消息按 `conversationId` 分会话 |
-| Telegram | Bot API long polling | `getUpdates` offset 持久化，按 `chat.id` 分会话 |
+| Telegram | Bot API long polling（**已实现** `TelegramBridge`） | `getUpdates` offset 持久化，按 `chat.id` 分会话 |
 | 邮件 | IMAP + SMTP | 邮件用 `message-id` 做幂等；发送前人工确认 |
 | Webhook | JSONL / HTTP | 统一 JSON 结构，直接把文件放进 `futureBridgeDir` |
 
@@ -239,6 +272,7 @@ this.adapters.set('feishu', new FeishuBridge(context))
 
 ```bash
 node scripts/check-bridges.mjs
+node scripts/check-telegram.mjs
 ```
 
 输出：
@@ -246,6 +280,7 @@ node scripts/check-bridges.mjs
 - QQ 本地索引是否可读、会话数、消息数、最新 5 个会话。
 - 微信 JSONL 目录是否存在、文件数、有效行数。
 - LLBot 是否可达。
+- Telegram：无 token 时 `[skip]` 并 exit 0；有 token 时只做静态断言（适配器文件、设置键、注册处、offset 持久化、token 不外泄），不外呼真实 Telegram。
 
 完整应用自检：
 

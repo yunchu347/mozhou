@@ -27,6 +27,8 @@ export function SettingsPage({
   const [libraryPassword, setLibraryPassword] = useState('')
   const [feeStatus, setFeeStatus] = useState<CredentialStatus | null>(null)
   const [libraryStatus, setLibraryStatus] = useState<CredentialStatus | null>(null)
+  const [telegramToken, setTelegramToken] = useState('')
+  const [telegramStatus, setTelegramStatus] = useState<CredentialStatus | null>(null)
   const [saved, setSaved] = useState('')
   const [captcha, setCaptcha] = useState<{ available: boolean; message: string; backends: string[] } | null>(null)
   const [settings, setSettings] = useState<AppSettings>(bootstrap.settings)
@@ -54,6 +56,7 @@ export function SettingsPage({
     void window.mozhou.getDiagnostics().then(setDiagnostics).catch(() => undefined)
     void window.mozhou.getCredentialStatus('wsjf.ahmu.edu.cn').then(setFeeStatus).catch(() => undefined)
     void window.mozhou.getCredentialStatus('findahmu.libsp.cn').then(setLibraryStatus).catch(() => undefined)
+    void window.mozhou.getCredentialStatus('telegram').then(setTelegramStatus).catch(() => undefined)
     void window.mozhou.getPerformanceStats().then(setPerf).catch(() => undefined)
     const timer = window.setInterval(() => {
       void window.mozhou.getLlbotStatus().then(setLlbot).catch(() => undefined)
@@ -154,6 +157,37 @@ export function SettingsPage({
       setLibraryStatus(await onSaveCredential('findahmu.libsp.cn', libraryUser.trim(), libraryPassword))
       setLibraryPassword('')
       setSaved('图书馆凭据已加密保存')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const saveTelegramToken = async () => {
+    const token = telegramToken.trim()
+    if (!token) {
+      setSaved('请粘贴 Telegram Bot Token（@BotFather 获取）')
+      return
+    }
+    // Bot token format: <digits>:<secret>. Refuse obviously wrong input early.
+    if (!/^\d+:[A-Za-z0-9_-]+$/.test(token)) {
+      setSaved('Bot Token 格式应为 123456789:ABC...（BotFather 提供）')
+      return
+    }
+    try {
+      // Username is a fixed placeholder; only the password field (the token)
+      // is ever read back by the bridge via getToken('telegram').
+      setTelegramStatus(await onSaveCredential('telegram', 'bot', token))
+      setTelegramToken('')
+      setSaved('Telegram Bot Token 已加密保存')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const clearTelegramToken = async () => {
+    try {
+      setTelegramStatus(await window.mozhou.clearCredential('telegram'))
+      setSaved('Telegram Bot Token 已清除')
     } catch (error) {
       setSaved(error instanceof Error ? error.message : String(error))
     }
@@ -624,7 +658,50 @@ export function SettingsPage({
               ))}
             </div>
             {bridge ? <div className={`notice ${bridge.ok ? '' : 'notice-danger'}`}>{bridge.message}</div> : null}
-            <div className="notice">适配器接口：PortalAdapter / LmsAdapter / CnkiAdapter / CampusAdapter / MessageBridge。以后接飞书、钉钉、Telegram、邮件或 Webhook，只注册新适配器，不改消息中心。</div>
+            <div className="notice">适配器接口：PortalAdapter / LmsAdapter / CnkiAdapter / CampusAdapter / MessageBridge。Telegram 已是真实 Bot API 适配器；飞书、钉钉、邮件与 Webhook 仍走通用 JSONL，接新平台只注册新适配器，不改消息中心。</div>
+          </div>
+        </div>
+
+        <div className="card card-pad">
+          <div className="card-head">
+            <div>
+              <div className="card-title">Telegram · Bot API 桥接</div>
+              <div className="card-note">用 @BotFather 创建的 Bot Token 长轮询收发消息；token 只进 Windows DPAPI 加密库，不写设置、不进日志。</div>
+            </div>
+            <span className={`pill ${telegramStatus?.saved ? 'jade' : 'crimson'}`}>{telegramStatus?.saved ? 'Token 已保存' : '未保存 Token'}</span>
+          </div>
+          <div className="form-stack">
+            <label className="switch-row">
+              <span><strong>启用 Telegram 桥接</strong><small>开启后按下面的间隔长轮询 getUpdates，私聊与群组消息进入消息中心</small></span>
+              <input type="checkbox" checked={settings.telegramBridgeEnabled} onChange={(event) => void patch('telegramBridgeEnabled', event.target.checked)} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">Bot Token</span>
+              <input
+                className="input mono"
+                type="password"
+                value={telegramToken}
+                onChange={(event) => setTelegramToken(event.target.value)}
+                placeholder={telegramStatus?.saved ? '已保存 Token；粘贴新 Token 覆盖，留空则不改' : '123456789:ABCdefGhI-JKlmnoPQRsTUVwxyz'}
+                autoComplete="off"
+              />
+            </label>
+            <div className="form-row">
+              <span className="form-label">Token 操作</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn btn-mini btn-jade" onClick={() => void saveTelegramToken()}><AppIcon name="check" /> 保存 Token</button>
+                {telegramStatus?.saved ? <button className="btn btn-mini btn-ghost" onClick={() => void clearTelegramToken()}>清除 Token</button> : null}
+              </div>
+            </div>
+            <label className="form-row">
+              <span className="form-label">轮询间隔（秒）</span>
+              <input className="input mono" type="number" min={5} max={300} value={settings.telegramPollIntervalSec} onChange={(event) => void patch('telegramPollIntervalSec', Number(event.target.value))} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">长轮询超时（秒）</span>
+              <input className="input mono" type="number" min={5} max={60} value={settings.telegramPollTimeoutSec} onChange={(event) => void patch('telegramPollTimeoutSec', Number(event.target.value))} />
+            </label>
+            <div className="notice">{telegramStatus?.saved ? `Token 保存于加密库（host=telegram，账号占位：${telegramStatus.username}）。` : '尚未保存 Token：未保存时桥接状态显示「未配置」，不影响 QQ / 微信等其它平台。'}</div>
           </div>
         </div>
 
