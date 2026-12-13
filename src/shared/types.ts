@@ -210,6 +210,12 @@ export interface AppSettings {
   wechatBridgeEnabled: boolean
   wechatOutputDir: string
   futureBridgeDir: string
+  /** Telegram Bot API 桥接开关；token 只存 Windows DPAPI 凭据库（host=telegram） */
+  telegramBridgeEnabled: boolean
+  /** long polling 间隔秒数（仅作状态提示与手动同步节流；真正的轮询由长轮询超时控制） */
+  telegramPollIntervalSec: number
+  /** getUpdates 长轮询超时秒数（Telegram 侧 long poll timeout） */
+  telegramPollTimeoutSec: number
   messageSyncIntervalSec: number
   messageRetentionDays: number
   cnkiEntry: string

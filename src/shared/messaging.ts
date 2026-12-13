@@ -157,12 +157,12 @@ export const BRIDGE_PLATFORMS: BridgePlatformDescriptor[] = [
   {
     id: 'telegram',
     name: 'Telegram',
-    adapter: 'Bot API',
-    description: '通过 Bot API 读取频道、群组和私聊消息。',
+    adapter: 'Bot API long polling',
+    description: '通过 Telegram Bot API 长轮询读取私聊、群组与频道消息，可直接回复；token 只存本地加密凭据库。',
     read: true,
     write: true,
-    planned: true,
-    setupHint: '预留：先把 inbox/telegram-*.jsonl 放进通用桥接目录即可验收，再接 Bot API。'
+    planned: false,
+    setupHint: '在设置中保存 Telegram Bot Token（@BotFather 获取）并开启桥接。'
   },
   {
     id: 'email',

@@ -255,7 +255,19 @@ export function MessagesPage({
   const selected: MessageThreadView | null =
     threads.find((thread) => thread.id === selectedId) ??
     (history?.thread ? { ...history.thread, messageCount: history.messages.length } : null)
-  const canSend = Boolean(selected && selected.platform === 'qq' && selected.bridgeId === 'qq-onebot')
+  const canSend = Boolean(
+    selected &&
+      ((selected.platform === 'qq' && selected.bridgeId === 'qq-onebot') ||
+        selected.bridgeId === 'telegram-bot')
+  )
+  const selectedStatus = selected ? statuses.find((status) => status.platform === selected.platform) : undefined
+  const sendLockedHint = selected
+    ? selected.platform === 'qq' && selected.bridgeId !== 'qq-onebot'
+      ? '本地索引只读 · 切到 LLBot 后可回复'
+      : selectedStatus && !selectedStatus.write
+        ? `只读聚合 · 回复请回 ${platformLabel(selected.platform)}`
+        : `当前 ${platformLabel(selected.platform)} 桥接未就绪（未配置或离线），无法发送`
+    : ''
   const activeStatuses = statuses.filter((status) => !status.planned)
   const onlineCount = activeStatuses.filter((status) => status.online).length
   const plannedCount = statuses.filter((status) => status.planned).length
@@ -270,7 +282,7 @@ export function MessagesPage({
           <div className="eyebrow">MESSAGES · UNIFIED INBOX</div>
           <h1 className="page-title">消息中心</h1>
           <div className="page-subtitle">
-            把 QQ、微信和以后要接的飞书 / 钉钉 / 邮件汇到一处。QQ OneBot 会话可直接回复；本地索引和微信保持只读。
+            把 QQ、微信、Telegram 和以后要接的飞书 / 钉钉 / 邮件汇到一处。QQ OneBot 与 Telegram Bot 会话可直接回复；本地索引和微信保持只读。
           </div>
         </div>
         <div className="header-actions">
@@ -484,7 +496,7 @@ export function MessagesPage({
                     </button>
                   </div>
                 ) : (
-                  <span><AppIcon name="lock" /> {selected.platform === 'qq' && selected.bridgeId !== 'qq-onebot' ? '本地索引只读 · 切到 LLBot 后可回复' : `只读聚合 · 回复请回 ${platformLabel(selected.platform)}`}</span>
+                  <span><AppIcon name="lock" /> {sendLockedHint}</span>
                 )}
                 <span>{history?.messages.length ?? 0} 条已载入</span>
               </footer>

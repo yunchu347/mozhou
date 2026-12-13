@@ -83,6 +83,9 @@ const DEFAULT_SETTINGS: AppSettings = {
   wechatBridgeEnabled: true,
   wechatOutputDir: '',
   futureBridgeDir: '',
+  telegramBridgeEnabled: false,
+  telegramPollIntervalSec: 20,
+  telegramPollTimeoutSec: 25,
   messageSyncIntervalSec: 20,
   messageRetentionDays: 180,
   cnkiEntry: 'https://www.cnki.net/',
@@ -333,6 +336,26 @@ export class Store {
 
   saveProfile(profile: unknown): void {
     this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run('profile_cache', JSON.stringify(profile))
+  }
+
+  /**
+   * Namespaced key/value persistence for bridge adapters (e.g. the Telegram
+   * long-polling offset). Values are stored in the settings table under a
+   * `bridge_kv:` prefixed key that `getSettings` filters out, so they never leak
+   * into AppSettings or the UI. Never store secrets here.
+   */
+  getBridgeKv<T>(key: string): T | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(`bridge_kv:${key}`) as { value?: string } | undefined
+    if (!row?.value) return null
+    try {
+      return JSON.parse(row.value) as T
+    } catch {
+      return null
+    }
+  }
+
+  setBridgeKv(key: string, value: unknown): void {
+    this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(`bridge_kv:${key}`, JSON.stringify(value))
   }
 
   getSettings(): AppSettings {
