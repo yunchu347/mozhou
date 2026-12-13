@@ -19,7 +19,7 @@
 
 新增检查全部通过：
 
-- `check-telegram.mjs`：无 Token 时 skip，exit 0；有假 Token 时 21 项静态断言通过。
+- `check-telegram.mjs`：静态断言始终执行；无 Token 时仅跳过真实 getMe 断言。
 - `check-autosubmit.mjs`：`confirmBeforeSubmit` 强制 true、三审全过才能确认、无回执不标 submitted、`autoSubmitAfterConfirm` 默认 false。
 - `check-pdf.mjs`：3 个 PDF IPC 通道、`.pdf` 限定、下载目录限定、100MB 上限、路径穿越拒绝等边界样例通过。
 - `check-ipc-docs.mjs`：IPC 文档覆盖 76/76 通道。
@@ -27,7 +27,7 @@
 ## 安装版验收
 
 - `package.json` / `README.md` / `release/notes-1.11.0.md` 已更新到 1.11.0。
-- `release/installed.json`: `version = 1.11.0`，安装包 SHA256：`379AD85A7BB0ED54F44A3CEE106528F3C27AF7E493B625E324EC6A6F57CEBBE6`。
+- `release/installed.json`: `version = 1.11.0`，安装包 SHA256：`9372A38A0A7DDE922339FCF64ED1EC048F863BF02B02B13B66B6301D776FAD24`。
 - 安装版 `C:\Users\chuyu\AppData\Local\Programs\mozhou\墨舟.exe` 的 FileVersion / ProductVersion 均为 1.11.0。
 - `pnpm release` 已覆盖本机安装版并成功拉起主窗口「墨舟」。
 
