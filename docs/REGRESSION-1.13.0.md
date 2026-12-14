@@ -73,8 +73,8 @@
 | --- | --- |
 | 安装包 | `release/Mozhou-Setup-1.13.0.exe` |
 | 大小 | 295,796,939 字节 / 282.09 MB |
-| SHA256 | `F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0` |
-| `release/SHA256SUMS.txt` | 与实包同值 `F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0  Mozhou-Setup-1.13.0.exe` |
+| SHA256 | `f14bf0995a2b989275b9a8a83dea5614e2f868e05d62353e1d49ccaa5a1f1bc0` |
+| `release/SHA256SUMS.txt` | 与实包同值 `f14bf0995a2b989275b9a8a83dea5614e2f868e05d62353e1d49ccaa5a1f1bc0  Mozhou-Setup-1.13.0.exe` |
 | `release/installed.json` | `version = 1.13.0`，`installerSha256` 与实包一致（同值）；`installedAt=2026-12-14T09:09:45Z`（本地 17:09:45） |
 | `release/latest.yml` | `version: 1.13.0`，`size: 295796939` |
 | 安装版 FileVersion / ProductVersion | 1.13.0 / 1.13.0.0 |
@@ -134,8 +134,8 @@
 | --- | --- |
 | 安装包 | `release/Mozhou-Setup-1.13.0.exe` |
 | 大小 | 295,796,939 字节（282.09 MB） |
-| SHA256 | `F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0` |
-| `release/SHA256SUMS.txt` | 同值：`F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0  Mozhou-Setup-1.13.0.exe` |
+| SHA256 | `f14bf0995a2b989275b9a8a83dea5614e2f868e05d62353e1d49ccaa5a1f1bc0` |
+| `release/SHA256SUMS.txt` | 同值：`f14bf0995a2b989275b9a8a83dea5614e2f868e05d62353e1d49ccaa5a1f1bc0  Mozhou-Setup-1.13.0.exe` |
 | `release/installed.json` | `version=1.13.0`，`installerSha256` 与实包一致；`installedAt=2026-12-14T09:09:45Z`（本地 17:09:45），`buildDate=2026-12-14T09:08:32Z` |
 | `release/latest.yml` | `version: 1.13.0`，`size: 295796939` |
 | 安装版 | `%LOCALAPPDATA%\Programs\mozhou\墨舟.exe`，FileVersion=1.13.0 / ProductVersion=1.13.0.0 |

@@ -41,7 +41,7 @@
 ## 发布产物（1.13.0）
 
 - 安装包：`release/Mozhou-Setup-1.13.0.exe`，295,796,939 字节（282.09 MB）。
-- SHA256：`F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0`；`release/SHA256SUMS.txt` 与 `release/installed.json` 同值一致，`release/latest.yml` 为 `version: 1.13.0`。
+- SHA256：`f14bf0995a2b989275b9a8a83dea5614e2f868e05d62353e1d49ccaa5a1f1bc0`；`release/SHA256SUMS.txt` 与 `release/installed.json` 同值一致，`release/latest.yml` 为 `version: 1.13.0`。
 - 安装版 FileVersion / ProductVersion：1.13.0 / 1.13.0.0；主窗口「墨舟」正常拉起。
 - 构建时间：2026/12/14 17:08:32；构建报告 `release/build-logs-1.13.0/REPORT.md`。
 - 15 页 CUA 真机验收：15/15 PASS（详见 `docs/REGRESSION-1.13.0.md` 的 CUA 实测节）。

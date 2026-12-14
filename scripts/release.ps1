@@ -24,6 +24,20 @@ function Fail([string]$Message) {
   throw "RELEASE FAILED: $Message"
 }
 
+# 不能依赖 Get-FileHash：它可能被 PowerShell Profile 改写为脚本函数而返回错误值。
+# 这里直接用 .NET 的 SHA256 + FileStream 计算，返回小写 hex，供 SHA256SUMS.txt / installed.json 使用。
+function Get-Sha256Hex([string]$Path) {
+  $sha = [System.Security.Cryptography.SHA256]::Create()
+  $stream = [System.IO.File]::OpenRead($Path)
+  try {
+    $bytes = $sha.ComputeHash($stream)
+  } finally {
+    $stream.Dispose()
+    $sha.Dispose()
+  }
+  return ([System.BitConverter]::ToString($bytes) -replace '-', '').ToLowerInvariant()
+}
+
 $packagePath = Join-Path $root "package.json"
 if (-not (Test-Path $packagePath)) { Fail "package.json missing" }
 $package = Get-Content $packagePath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -145,7 +159,7 @@ if ($unpackedVersion -ne $version) {
 }
 
 Write-Step "Generate SHA256SUMS.txt from final installer"
-$installerSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+$installerSha256 = Get-Sha256Hex -Path $installer
 $sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
 $sumLine = "$installerSha256  $([System.IO.Path]::GetFileName($installer))"
 Set-Content -LiteralPath $sumsPath -Value $sumLine -Encoding ascii
