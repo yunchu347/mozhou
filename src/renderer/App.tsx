@@ -245,6 +245,16 @@ export default function App() {
     showNotice(task?.note ?? '提交状态已更新')
   }
 
+  /** 人工提交窗口：只打开 LMS 页并填入草稿，不改变任务状态、不写提交回执。 */
+  const openManualWindow = async (id: string) => {
+    try {
+      const result = await window.mozhou.openManualWindow(id)
+      showNotice(result.message)
+    } catch (error) {
+      showNotice(error instanceof Error ? error.message : String(error), 'error')
+    }
+  }
+
   const saveCredential = async (host: string, username: string, password: string): Promise<CredentialStatus> => {
     const status = await window.mozhou.saveCredential({ host, username, password })
     if (host === 'campus') await window.mozhou.reconnectCampus().catch(() => undefined)
@@ -369,6 +379,7 @@ export default function App() {
                   onSkip={(id) => void skip(id)}
                   onDraft={draftTask}
                   onSaveDraft={saveTaskDraft}
+                  onOpenManualWindow={openManualWindow}
                   onSubmit={submitTask}
                 />
               ) : null}

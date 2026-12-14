@@ -75,6 +75,7 @@ export const IPC = {
   tasksDraft: 'tasks:draft',
   tasksSaveDraft: 'tasks:save-draft',
   tasksSubmit: 'tasks:submit',
+  tasksOpenWindow: 'tasks:open-window',
 
   notificationsList: 'notifications:list',
   notificationsMarkRead: 'notifications:mark-read',
@@ -206,6 +207,13 @@ export interface ApproveAllResult {
   skipped: number
 }
 
+/** 人工提交窗口的结果：只表示窗口是否打开、草稿是否填入，绝不代表已经提交。 */
+export interface ManualWindowResult {
+  opened: boolean
+  filled: boolean
+  message: string
+}
+
 export interface BridgeHealth {
   ok: boolean
   url: string
@@ -308,6 +316,7 @@ export interface AppApi {
   draftTask: (id: string) => Promise<AssignmentTask | null>
   saveTaskDraft: (id: string, content: string) => Promise<AssignmentTask | null>
   submitTask: (id: string) => Promise<AssignmentTask | null>
+  openManualWindow: (id: string) => Promise<ManualWindowResult>
 
   listNotifications: () => Promise<NotificationItem[]>
   markNotificationRead: (id: string) => Promise<NotificationItem[]>

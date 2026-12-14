@@ -187,6 +187,41 @@ check('AppApi 暴露 approveAllTasks', /approveAllTasks:\s*\(\)\s*=>\s*Promise<A
 check('主进程注册 tasksApproveAll', /IPC\.tasksApproveAll/.test(main))
 check('preload 暴露 tasksApproveAll', /IPC\.tasksApproveAll/.test(preload))
 
+// --- 8b. 人工提交窗口：专用通道与职责边界 ---
+check('契约里必须有 tasks:open-window', /tasksOpenWindow:\s*'tasks:open-window'/.test(contracts))
+check(
+  'AppApi 暴露 openManualWindow',
+  /openManualWindow:\s*\(id: string\)\s*=>\s*Promise<ManualWindowResult>/.test(contracts)
+)
+check('主进程注册 tasksOpenWindow', /IPC\.tasksOpenWindow/.test(main))
+check(
+  'preload 暴露 tasksOpenWindow',
+  /openManualWindow: \(id: string\): Promise<ManualWindowResult> => invoke\(IPC\.tasksOpenWindow, id\)/.test(preload)
+)
+const manualWindowBody = block(taskEngine, 'async openManualWindow(', 'skip(id: string)')
+check(
+  'openManualWindow 不要求 approved',
+  manualWindowBody.length > 0 && !/task\.status\s*!==\s*'approved'/.test(manualWindowBody)
+)
+check(
+  'openManualWindow 必须直接调用 lms.openDraftWindow',
+  /this\.lms[\s\S]{0,120}openDraftWindow\(task, content\)/.test(manualWindowBody)
+)
+check(
+  'openManualWindow 不写提交回执、不改变任务状态',
+  !/submission\s*:/.test(manualWindowBody) &&
+    !/updateTaskPayload\(/.test(manualWindowBody) &&
+    !/updateTaskStatus\(/.test(manualWindowBody)
+)
+check(
+  'openManualWindow 草稿为空必须拒绝',
+  /if \(!content\)[\s\S]{0,160}VALIDATION_FAILED/.test(manualWindowBody)
+)
+check(
+  '附件/视频任务不得自动提交',
+  /task\.type === 'file-upload' \|\| task\.type === 'video'\) return false/.test(autoSubmit)
+)
+
 // --- 9. UI：设置开关默认关 + LmsPage 批量确认入口与弹窗 ---
 check('设置页有作业确认与自动提交开关', /作业确认与自动提交/.test(settingsPage) && /settings\.autoSubmitAfterConfirm/.test(settingsPage))
 check('设置页展示「提交前必须由我确认」', /提交前必须由我确认/.test(settingsPage))
@@ -197,6 +232,17 @@ check(
   'LmsPage 草稿面板提交按钮只在 approved 显示',
   /task\.status === 'approved' \? \(/.test(lmsPage) &&
     !/task\.status === 'awaiting-review' \|\| task\.status === 'approved'/.test(lmsPage)
+)
+check(
+  'LmsPage submitting 的「打开提交窗口」改调 openManualWindow',
+  /task\.status === 'submitting' \? \([\s\S]{0,260}?onOpenManualWindow\(task\.id\)/.test(lmsPage) &&
+    !/task\.status === 'submitting' \? \([\s\S]{0,260}?onSubmit\(task\.id\)/.test(lmsPage)
+)
+check(
+  'LmsPage 对附件/视频任务显示本版不自动提交提示',
+  /function isManualOnly\(task: AssignmentTask\): boolean/.test(lmsPage) &&
+    /本版不自动提交/.test(lmsPage) &&
+    /打开人工提交窗口/.test(lmsPage)
 )
 
 // --- 10. 文档口径 ---
@@ -343,7 +389,8 @@ function makeHarness({ tasks, settings, submitResult, generateResult, reviewResu
     './autoSubmit': loadModule('src/main/services/autoSubmit.ts'),
     './lms': { LmsService: class {} },
     './notifier': { Notifier: class {} },
-    './database': { Store: class {} }
+    './database': { Store: class {} },
+    './errors': loadModule('src/main/services/errors.ts')
   }
   const { TaskEngine } = loadModule('src/main/services/taskEngine.ts', mocks)
   const lmsService = {
@@ -543,6 +590,64 @@ check(
   check('运行时：saveDraft 空审校数组不得进 awaiting-review', store.map.get('task-1').status === 'drafting')
 }
 
+// --- 13b. taskEngine.openManualWindow 生产路径：不要求 approved、空草稿拒绝 ---
+{
+  const { engine, store, calls } = makeHarness({
+    tasks: [makeTask({ status: 'drafting' })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  const result = await engine.openManualWindow('task-1')
+  check(
+    '运行时：openManualWindow 不要求 approved',
+    calls.openDraftWindow === 1 && result?.opened === true && store.map.get('task-1').status === 'drafting'
+  )
+  check(
+    '运行时：openManualWindow 不写提交回执、不走接口提交',
+    calls.submit === 0 && store.map.get('task-1').submission === undefined
+  )
+}
+{
+  const { engine, calls } = makeHarness({
+    tasks: [makeTask({ status: 'submitting' })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  const result = await engine.openManualWindow('task-1')
+  check('运行时：submitting 状态也能打开人工提交窗口', result?.opened === true && calls.openDraftWindow === 1)
+}
+{
+  const { engine, store, calls } = makeHarness({
+    tasks: [makeTask({ status: 'submitting', draft: { ...makeTask().draft, content: '   ' } })],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  let rejected = false
+  try {
+    await engine.openManualWindow('task-1')
+  } catch {
+    rejected = true
+  }
+  check(
+    '运行时：openManualWindow 草稿为空必须拒绝',
+    rejected && calls.openDraftWindow === 0 && store.map.get('task-1').status === 'submitting'
+  )
+}
+{
+  const { engine, calls } = makeHarness({
+    tasks: [],
+    settings: baseSettings,
+    submitResult: { status: 'failed', message: 'x' }
+  })
+  let rejected = false
+  try {
+    await engine.openManualWindow('missing')
+  } catch {
+    rejected = true
+  }
+  check('运行时：openManualWindow 任务不存在必须拒绝', rejected && calls.openDraftWindow === 0)
+}
+
 // --- 14. reconcile 生产路径 ---
 {
   const approved = makeTask({ id: 'approved-1', status: 'approved' })
@@ -735,7 +840,8 @@ check(
       './autoSubmit': loadModule('src/main/services/autoSubmit.ts'),
       './lms': { LmsService: class {} },
       './notifier': { Notifier: class {} },
-      './database': { Store: class {} }
+      './database': { Store: class {} },
+      './errors': loadModule('src/main/services/errors.ts')
     })
     const engine = new TaskEngine(store, {}, { notify() {} }, () => store.getSettings())
     engine.applySync({

@@ -7,6 +7,7 @@ import type {
   BackupInfo,
   BridgeHealth,
   DiagnosticsSnapshot,
+  ManualWindowResult,
   RuntimeInfo,
   TaskDetail,
   UpdateInfo,
@@ -120,6 +121,7 @@ const api: AppApi = {
   saveTaskDraft: (id: string, content: string): Promise<AssignmentTask | null> =>
     invoke(IPC.tasksSaveDraft, { id, content }),
   submitTask: (id: string): Promise<AssignmentTask | null> => invoke(IPC.tasksSubmit, id),
+  openManualWindow: (id: string): Promise<ManualWindowResult> => invoke(IPC.tasksOpenWindow, id),
 
   listNotifications: (): Promise<NotificationItem[]> => invoke(IPC.notificationsList),
   markNotificationRead: (id: string): Promise<NotificationItem[]> => invoke(IPC.notificationsMarkRead, id),

@@ -1,8 +1,10 @@
+import type { ManualWindowResult } from '../../shared/contracts'
 import type { AssignmentTask, LmsSyncResult, ReviewPass } from '../../shared/types'
 import { DraftService } from './draft'
 import { LmsService } from './lms'
 import { Notifier } from './notifier'
 import { Store } from './database'
+import { MozhouError } from './errors'
 import {
   isAllPassed,
   isApprovable,
@@ -358,6 +360,24 @@ export class TaskEngine {
     const task = this.store.listTasks().find((item) => item.id === id)
     if (!task) return null
     return { task, passes: task.reviewPasses ?? [] }
+  }
+
+  /**
+   * 人工提交窗口。只要求任务存在且有草稿正文，不要求 approved；直接把草稿填进
+   * LMS 页面由用户自己点提交。不写提交回执、不改变任务状态，也不走接口提交。
+   */
+  async openManualWindow(id: string): Promise<ManualWindowResult> {
+    const task = this.store.listTasks().find((item) => item.id === id)
+    if (!task) throw new MozhouError('NOT_FOUND', '未找到该任务')
+    const content = task.draft?.content?.trim()
+    if (!content) throw new MozhouError('VALIDATION_FAILED', '没有草稿正文，不能打开人工提交窗口')
+    const opened = await this.lms
+      .openDraftWindow(task, content)
+      .then((result) => ({ ok: true, ...result }))
+      .catch(() => ({ ok: false, filled: false, message: '打开窗口失败' }))
+    this.store.audit('task.manual-window', id, opened.message)
+    this.notifier.notify('墨舟 · 人工提交窗口', `${task.title}：${opened.message}`, 'assignment', 'lms')
+    return { opened: opened.ok, filled: opened.filled, message: opened.message }
   }
 
   skip(id: string): AssignmentTask | null {

@@ -544,6 +544,7 @@ function registerIpc(): void {
     (input) => taskEngine.saveDraft(input.id, input.content)
   )
   registerHandler(IPC.tasksSubmit, asId, (id) => taskEngine.submit(id), { timeoutMs: 180_000 })
+  registerHandler(IPC.tasksOpenWindow, asId, (id) => taskEngine.openManualWindow(id), { timeoutMs: 60_000 })
 
   registerHandler(IPC.notificationsList, noInput, () => store.listNotifications())
   registerHandler(IPC.notificationsMarkRead, asId, (id) => {
