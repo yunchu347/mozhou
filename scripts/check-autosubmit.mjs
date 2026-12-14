@@ -702,7 +702,9 @@ check(
   }
   const lmsModule = loadModule('src/main/services/lms.ts', {
     electron: electronMock,
-    './database': { Store: class {} }
+    './database': { Store: class {} },
+    './lmsEndpoint': loadModule('src/main/services/lmsEndpoint.ts'),
+    './logger': { logWarn: () => undefined }
   })
   const { LmsService } = lmsModule
   const fallbackDraftUrl = 'https://lms.ahmu.edu.cn/#/course/1/learning-activity/100'
@@ -767,6 +769,7 @@ check(
     'node:module': { createRequire },
     'node:path': { join },
     'node:fs': { mkdirSync },
+    '../../shared/auditRedaction': loadModule('src/shared/auditRedaction.ts'),
     './logger': { logWarn: () => {} }
   })
   const store = new dbModule.Store()
@@ -959,7 +962,9 @@ check(
   }
   const { LmsService } = loadModule('src/main/services/lms.ts', {
     electron: electronMock,
-    './database': { Store: class {} }
+    './database': { Store: class {} },
+    './lmsEndpoint': loadModule('src/main/services/lmsEndpoint.ts'),
+    './logger': { logWarn: () => undefined }
   })
   const service = new LmsService(storeMock)
   service.refreshProfile = async () => storeMock.getCachedProfile()

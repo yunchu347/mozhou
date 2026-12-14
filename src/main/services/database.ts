@@ -22,6 +22,7 @@ import type {
 } from '../../shared/messaging'
 import type { TimetableSnapshot } from '../../shared/timetable'
 import type { AuditLogEntry, AuditLogQuery } from '../../shared/contracts'
+import { redactAuditDetail } from '../../shared/auditRedaction'
 import { logWarn } from './logger'
 
 type DatabaseInstance = {
@@ -116,7 +117,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   captchaBackend: 'auto',
   llmBaseUrl: 'http://127.0.0.1:3425/v1',
   llmModel: 'auto/deepseek-v4.1-flash',
-  llmApiKey: '',
+  llmApiKeySet: false,
   lmsSubmitEndpoint: '',
   autoDraft: true,
   autoSubmitAfterConfirm: false
@@ -155,7 +156,7 @@ export class Store {
   private ftsReady = false
   private pdfFtsReady = false
 
-  constructor() {
+  constructor(private readonly hasLlmApiKey: () => boolean = () => false) {
     const dir = join(app.getPath('userData'), 'data')
     mkdirSync(dir, { recursive: true })
     this.dbPath = join(dir, 'mozhou.db')
@@ -452,6 +453,8 @@ export class Store {
     }
     // Submission confirmation is a hard safety boundary, not a user preference.
     result.confirmBeforeSubmit = true
+    // 模型 Key 只存在 DPAPI 凭据库；设置对象仅暴露「是否已保存」。
+    result.llmApiKeySet = Boolean(this.hasLlmApiKey())
     // Previous builds used this port for the QQ export web UI, not for OneBot.
     // Migrate the untouched default so LLBot auto-discovery works after upgrade.
     if (result.qqBridgeUrl === 'http://127.0.0.1:46728') {
@@ -482,6 +485,25 @@ export class Store {
       this.db.prepare('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)').run(key, JSON.stringify(value))
     }
     return this.getSettings()
+  }
+
+  /** 读取未经 getSettings 过滤的原始设置值，仅供一次性迁移使用。 */
+  getRawSetting(key: string): string | null {
+    const row = this.db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as
+      | { value?: string }
+      | undefined
+    if (!row?.value) return null
+    try {
+      const parsed = JSON.parse(row.value) as unknown
+      return typeof parsed === 'string' ? parsed : String(parsed ?? '')
+    } catch {
+      return row.value
+    }
+  }
+
+  /** 删除一行设置（迁移成功后的旧密钥清理）。 */
+  deleteSetting(key: string): void {
+    this.db.prepare('DELETE FROM settings WHERE key = ?').run(key)
   }
 
   addNotification(record: NotificationItem): NotificationItem {
@@ -1364,7 +1386,7 @@ export class Store {
       crypto.randomUUID(),
       action,
       target,
-      detail,
+      redactAuditDetail(detail),
       new Date().toISOString()
     )
   }

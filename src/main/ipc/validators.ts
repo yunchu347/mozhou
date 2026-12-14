@@ -2,6 +2,7 @@ import type { AppSettings, CredentialInput } from '../../shared/types'
 import type { EhallSubmitFile, EhallSubmitPayload } from '../../shared/formTypes'
 import type { ChatPlatform } from '../../shared/messaging'
 import { MozhouError } from '../services/errors'
+import { isAllowedLmsSubmitEndpoint } from '../services/lmsEndpoint'
 
 export function noInput(_value: unknown): undefined {
   return undefined
@@ -104,6 +105,18 @@ export function validateCredentialInput(value: unknown): CredentialInput {
   }
 }
 
+/** 设置写入侧的 LMS 提交接口白名单（空串 / 站内相对路径 / LMS 同源 https）。 */
+export function validateLmsSubmitEndpoint(value: unknown): string {
+  const endpoint = asString(value, 'LMS 提交接口', { max: 500 }).trim()
+  if (!isAllowedLmsSubmitEndpoint(endpoint)) {
+    throw new MozhouError(
+      'VALIDATION_FAILED',
+      'LMS 提交接口只允许以 / 开头的相对路径，或 https://lms.ahmu.edu.cn 同源绝对地址'
+    )
+  }
+  return endpoint
+}
+
 const SETTING_KEYS = new Set<keyof AppSettings>([
   'theme', 'accent', 'autoLogin', 'autoDetect', 'detectIntervalSec', 'processingDelaySec',
   'notifyToast', 'confirmBeforeSubmit', 'qqBridgeMode', 'qqBridgeUrl', 'qqLocalIndexPath',
@@ -115,7 +128,7 @@ const SETTING_KEYS = new Set<keyof AppSettings>([
   'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate', 'sectionTimes',
   'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
   'messageWorkerThreads', 'messageIncrementalSync', 'captchaBackend',
-  'llmBaseUrl', 'llmModel', 'llmApiKey', 'lmsSubmitEndpoint', 'autoDraft', 'autoSubmitAfterConfirm'
+  'llmBaseUrl', 'llmModel', 'lmsSubmitEndpoint', 'autoDraft', 'autoSubmitAfterConfirm'
 ])
 
 export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
@@ -125,6 +138,10 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
   const input = value as Record<string, unknown>
   const patch: Partial<AppSettings> = {}
   for (const [rawKey, rawValue] of Object.entries(input)) {
+    // 模型 Key 只能走 CredentialVault（host=llm），设置接口永远不接受明文。
+    if (rawKey === 'llmApiKey') {
+      throw new MozhouError('VALIDATION_FAILED', '模型 API Key 只能通过加密凭据库保存，设置接口不再接受该字段')
+    }
     if (!SETTING_KEYS.has(rawKey as keyof AppSettings)) {
       throw new MozhouError('VALIDATION_FAILED', `未知设置项：${rawKey}`)
     }
@@ -289,12 +306,10 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
       case 'llmModel':
         patch.llmModel = asString(rawValue, '模型名', { max: 200 })
         break
-      case 'llmApiKey':
-        patch.llmApiKey = asString(rawValue, '模型 API Key', { max: 500 })
+      case 'lmsSubmitEndpoint': {
+        patch.lmsSubmitEndpoint = validateLmsSubmitEndpoint(rawValue)
         break
-      case 'lmsSubmitEndpoint':
-        patch.lmsSubmitEndpoint = asString(rawValue, 'LMS 提交接口', { max: 500 })
-        break
+      }
       case 'autoDraft':
         if (typeof rawValue !== 'boolean') throw new MozhouError('VALIDATION_FAILED', '自动草稿必须是布尔值')
         patch.autoDraft = rawValue

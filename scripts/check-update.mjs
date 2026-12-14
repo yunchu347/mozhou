@@ -45,6 +45,14 @@ check(/releases\/latest\?t=/.test(update), '备用查询必须带时间戳，绕
 check(/digestFromSums/.test(update), '必须能从 SHA256SUMS.txt 取哈希')
 check(/更新源没有提供 SHA256/.test(update), '缺少哈希时必须删除安装包并拒绝')
 
+/* 安装前必须与下载记录里的期望哈希再比对一次，不一致删除。 */
+check(/downloadedDigest/.test(update), '必须保存下载时校验通过的 SHA256')
+check(/下载记录/.test(update), 'install() 必须与下载记录中的 SHA256 比对')
+check(
+  /digest\.toLowerCase\(\)\s*!==\s*expected[\s\S]{0,400}unlinkSync\(path\)/.test(update),
+  '下载记录哈希不一致时必须删除安装包并报错'
+)
+
 /* IPC 通道与超时：下载允许长超时，检查与安装用短超时。 */
 check(/IPC\.appDownloadUpdate[\s\S]*900_000/.test(main), '下载通道超时应为 900_000ms')
 check(/IPC\.appInstallUpdate/.test(main), '必须注册安装通道')

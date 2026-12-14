@@ -27,9 +27,10 @@ export class TaskEngine {
     private readonly store: Store,
     private readonly lms: LmsService,
     private readonly notifier: Notifier,
-    private readonly getSettings: () => import('../../shared/types').AppSettings = () => store.getSettings()
+    private readonly getSettings: () => import('../../shared/types').AppSettings = () => store.getSettings(),
+    private readonly getApiKey: () => string = () => ''
   ) {
-    this.drafts = new DraftService(getSettings)
+    this.drafts = new DraftService(getSettings, getApiKey)
   }
 
   start(): void {
@@ -103,6 +104,14 @@ export class TaskEngine {
         : `已发现 ${fresh.length} 项新的 LMS 任务，打开学习页查看截止时间。`
       this.notifier.notify('墨舟 · 新任务', body, 'assignment', 'lms')
       if (fresh.length === 1) this.store.audit('task.detected', first.id, title)
+    }
+    if (result.complete !== true) {
+      this.store.audit(
+        'task.sync.incomplete',
+        'lms',
+        `同步不完整，未对账${result.errors?.length ? `：${result.errors.join('；')}` : ''}`
+      )
+      return
     }
     this.reconcile(result.seenTaskIds)
   }
