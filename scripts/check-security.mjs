@@ -143,7 +143,14 @@ const lmsDraftSection = lmsSource.slice(lmsSource.indexOf('async openDraftWindow
 check('LMS 提交窗口必须拒绝弹窗', /setWindowOpenHandler/.test(lmsDraftSection))
 check(
   'LMS 提交窗口必须有导航守卫',
-  /will-navigate/.test(lmsDraftSection) && /will-redirect/.test(lmsDraftSection) && /isAllowedLmsNavigation/.test(lmsDraftSection)
+  /will-navigate/.test(lmsDraftSection) &&
+    /will-redirect/.test(lmsDraftSection) &&
+    /isAllowedLmsDraftNavigation/.test(lmsDraftSection) &&
+    /will-frame-navigate/.test(lmsDraftSection)
+)
+check(
+  '主窗口/WebView 必须拦截 iframe 子框架导航',
+  /will-frame-navigate/.test(main) && /已拦截 WebView 子框架越权跳转/.test(main)
 )
 check(
   'release.ps1 备份必须 VACUUM INTO 且 integrity_check',
@@ -163,6 +170,17 @@ check(
   !endpointModule.isAllowedLmsSubmitEndpoint('https://evil.example.com/api') &&
     !endpointModule.isAllowedLmsSubmitEndpoint('http://lms.ahmu.edu.cn/api') &&
     !endpointModule.isAllowedLmsSubmitEndpoint('//evil.example.com/api')
+)
+check(
+  '运行时：LMS 导航白名单拒绝非默认端口与 userinfo',
+  !endpointModule.isAllowedLmsNavigation('https://lms.ahmu.edu.cn:8443/api') &&
+    !endpointModule.isAllowedLmsNavigation('https://user:' + 'x' + '@lms.ahmu.edu.cn/api')
+)
+check(
+  '运行时：LMS 提交窗口仅额外放行 authserver 只读登录',
+  endpointModule.isAllowedLmsDraftNavigation('https://authserver.ahmu.edu.cn/authserver/login?service=x') &&
+    !endpointModule.isAllowedLmsDraftNavigation('https://evil.example.com/login') &&
+    !endpointModule.isAllowedLmsDraftNavigation('http://authserver.ahmu.edu.cn/login')
 )
 const validatorsModule = loadModule('src/main/ipc/validators.ts', {
   '../services/errors': loadModule('src/main/services/errors.ts'),

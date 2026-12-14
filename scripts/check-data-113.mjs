@@ -100,11 +100,20 @@ check('启动必须调用 backups.prune(7)', /backups\.prune\(7\)/.test(mainSour
 check('启动必须调用 store.startHousekeeping', /store\.startHousekeeping\(\)/.test(mainSource))
 check('database 必须使用 PRAGMA user_version', /PRAGMA user_version/.test(databaseSource))
 check('database 必须有 schema_migrations 表', /CREATE TABLE IF NOT EXISTS schema_migrations/.test(databaseSource))
+check(
+  'reopen 必须复用 createBaseSchema 补基础表',
+  /private createBaseSchema\(\)/.test(databaseSource) &&
+    /reopen\(\)[\s\S]{0,500}?this\.createBaseSchema\(\)/.test(databaseSource)
+)
 check('listTasks 四处 JSON.parse 必须改为 safeJsonParse', (databaseSource.match(/safeJsonParse\(/g) || []).length >= 4)
 check('saveTimetable 必须使用 BEGIN IMMEDIATE', /saveTimetable[\s\S]{0,400}BEGIN IMMEDIATE/.test(databaseSource))
 check('saveTimetable 必须有 ROLLBACK', /saveTimetable[\s\S]{0,1400}ROLLBACK/.test(databaseSource))
 check('心跳审计保留 7 天逻辑必须存在', /heartbeatDays\s*=\s*7/.test(databaseSource))
 check('restore 必须先自动备份', /恢复前自动备份失败/.test(backupSource))
+check(
+  'restore 必须无条件复制 db+wal+shm 紧急副本',
+  /createEmergencySafety\(\)/.test(backupSource) && /copyFileSync\(db, path\)/.test(backupSource)
+)
 check('restore 失败必须 reopen/store 不留在 closed', /this\.store\.reopen\(\)/.test(backupSource) && /isOpen\(\)/.test(mainSource))
 check('备份上限 7 必须存在', /prune\(keep = 7\)/.test(backupSource))
 check('非标准备份必须只列清单不删除', /listNonStandard\(\)/.test(backupSource))
@@ -312,6 +321,23 @@ try {
   check('restore 中途失败必须抛错', restoreThrew)
   check('restore 失败后 store 必须重新打开', closed === false)
   check('restore 失败必须回滚到恢复前备份', readMarker(liveDb) === 'original-rollback', readMarker(liveDb))
+
+  // 3d. 数据库损坏导致 snapshotTo 失败时，仍要用原始 db+wal+shm 副本恢复成功。
+  rmSync(liveDb, { force: true })
+  createDatabaseFile(liveDb, 'damaged-live')
+  const target3 = join(restoreDir, 'mozhou-20261214-000002.db')
+  createDatabaseFile(target3, 'target-from-damaged')
+  const damagedStore = {
+    snapshotTo: () => { throw new Error('database disk image is malformed') },
+    verifyDatabaseFile: verifyRealDatabase,
+    close: () => { closed = true },
+    reopen: () => { closed = false },
+    isOpen: () => !closed
+  }
+  const damagedService = new backupModule.BackupService(damagedStore, { quiesce: () => {} })
+  await damagedService.restore(target3)
+  check('snapshotTo 失败时紧急副本仍可恢复', readMarker(liveDb) === 'target-from-damaged', readMarker(liveDb))
+  check('紧急副本恢复后 store 已重新打开', closed === false)
 } catch (error) {
   failures.push(`备份运行时断言异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
 } finally {
@@ -353,6 +379,16 @@ try {
   check('真实 Store 恢复后数据回到备份时刻', realStore.getPortalSnapshot('roundtrip')?.value === 'before')
   check('真实 Store 恢复后仍为打开状态', realStore.isOpen() === true)
   check('恢复旧备份后进程内补 schema_migrations', realStore.getSchemaVersion() === 1 && realStore.listSchemaMigrations().length === 1)
+  // 模拟只有 settings 表、缺全部基础表的 1.12 前旧备份：restore 后必须补齐基础表。
+  const bareLegacyPath = join(realRoundTripTemp, 'data', 'backups', 'mozhou-20261213-000000.db')
+  mkdirSync(dirname(bareLegacyPath), { recursive: true })
+  createDatabaseFile(bareLegacyPath, 'bare-legacy')
+  await realService.restore(bareLegacyPath)
+  check('缺基础表的旧备份恢复后可查询 tasks', realStore.listTasks().length === 0)
+  check(
+    '缺基础表的旧备份恢复后 notifications 表已创建',
+    Boolean(realStore.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='notifications'").get())
+  )
   realStore.close()
 } catch (error) {
   failures.push(`真实备份往返断言异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`)

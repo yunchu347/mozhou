@@ -2,7 +2,7 @@ import { BrowserWindow, session } from 'electron'
 import type { AssignmentTask, LmsCourse, LmsSyncResult, UserProfile } from '../../shared/types'
 import { cleanCourseName } from '../../shared/courseName'
 import { Store } from './database'
-import { isAllowedLmsNavigation, resolveLmsSubmitUrl } from './lmsEndpoint'
+import { isAllowedLmsDraftNavigation, isAllowedLmsNavigation, resolveLmsSubmitUrl } from './lmsEndpoint'
 import { logWarn } from './logger'
 
 const LMS = 'https://lms.ahmu.edu.cn'
@@ -303,10 +303,8 @@ export class LmsService {
           errors.push(`课程「${course.name}」活动列表格式畸形（200）`)
           return []
         }
-        if (!activities.length) {
-          errors.push(`课程「${course.name}」活动列表为空（200）`)
-          return []
-        }
+        // 合法的空活动列表代表这门课当前没有作业，仍然是一次完整同步：
+        // 不能记 error，否则 complete 永远为 false，reconcile 永远不执行。
         body = response.body
         this.activityCache.set(course.id, { at: Date.now(), body })
       }
@@ -449,12 +447,20 @@ export class LmsService {
       return { action: 'deny' }
     })
     const guardNavigation = (event: Electron.Event, url: string): void => {
-      if (isAllowedLmsNavigation(url)) return
+      if (isAllowedLmsDraftNavigation(url)) return
       event.preventDefault()
       logWarn('security', '已拦截 LMS 提交窗口越权跳转', { url })
     }
     win.webContents.on('will-navigate', guardNavigation)
     win.webContents.on('will-redirect', guardNavigation)
+    // Electron 45：will-frame-navigate 覆盖 iframe 子框架，事件参数是带 url 的 details 对象。
+    win.webContents.on('will-frame-navigate', (details) => {
+      const url = String(details.url ?? '')
+      if (url === 'about:blank' || url === 'about:srcdoc') return
+      if (isAllowedLmsDraftNavigation(url)) return
+      details.preventDefault()
+      logWarn('security', '已拦截 LMS 提交窗口子框架越权跳转', { url })
+    })
     await win.loadURL(target)
     await new Promise((resolve) => setTimeout(resolve, 1500))
     const script = `(function (text) {

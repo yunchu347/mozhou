@@ -32,6 +32,8 @@ export interface InboxIssue {
   line: number
   code: InboxIssueCode
   detail: string
+  /** 解析失败项：游标停在它之前，修复文件后下次同步会自动重试。 */
+  retry?: boolean
 }
 
 export interface InboxRecord {
@@ -620,6 +622,10 @@ export function readInboxFile(
     ? previous.itemIndex ?? 0
     : 0
   let consumedLines = startLine
+  // 游标只允许推进到最后一个「连续成功」的行：任何解析失败/字段缺失都让游标
+  // 停在该行之前，避免坏行被永久跳过。后面的好记录仍会返回，下一轮重读由
+  // messageId 去重兜底。
+  let lastGoodLine = startLine
   for (let index = startLine; index < lines.length; index += 1) {
     const isLastUnterminated = !endsWithNewline && index === lines.length - 1
     if (isLastUnterminated) {
@@ -636,16 +642,21 @@ export function readInboxFile(
         break
       }
     }
+    const issuesBefore = issues.length
     const complete = processLine(lines[index], index + 1, isLastUnterminated, index === startLine ? startItemIndex : 0)
     if (!complete) break
+    if (issues.length === issuesBefore && lastGoodLine === index) lastGoodLine = index + 1
     consumedLines = index + 1
   }
 
   const consumed = recordLimitHit
     ? consumedLines
     : pendingTail
-      ? Math.max(0, lines.length - 1)
-      : lines.length
+      ? Math.min(lastGoodLine, Math.max(0, lines.length - 1))
+      : lastGoodLine
+  for (const issue of issues) {
+    if (issue.code !== 'record_limit' && issue.line > consumed) issue.retry = true
+  }
   const empty = records.length === 0 && issues.length === 0 && lines.every((line) => !line.trim())
   return {
     file,

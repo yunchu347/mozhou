@@ -162,6 +162,7 @@ export class GenericJsonlBridge implements MessageBridge {
     let message: string
     if (!deduped.records.length && issues.length) {
       message = `通用 JSONL 读取失败：${formatInboxIssue(issues[0])}${issues.length > 1 ? `（共 ${issues.length} 条问题）` : ''}`
+      if (issues.some((issue) => issue.retry)) message += '；解析失败行未跳过，修复文件后会自动重试'
     } else if (!deduped.records.length) {
       if (unchangedFiles === listing.files.length) {
         message = `通用 JSONL 已接入 ${listing.files.length} 个文件（本轮无新增消息）`
@@ -173,6 +174,7 @@ export class GenericJsonlBridge implements MessageBridge {
       message = `通用 JSONL 已载入 ${listing.files.length} 个文件 / ${threads.length} 个会话 / ${deduped.records.length} 条消息`
       if (deduped.duplicates) message += `（去重 ${deduped.duplicates} 条重复消息）`
       if (issues.length) message += `；${issues.length} 条问题：${formatInboxIssue(issues[0])}`
+      if (issues.some((issue) => issue.retry)) message += '；解析失败行已保留游标，修复后自动重试'
       if (emptyFiles) message += `；${emptyFiles} 个空文件`
     }
 

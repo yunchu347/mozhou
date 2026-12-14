@@ -186,6 +186,16 @@ export class Store {
     this.dbPath = join(dir, 'mozhou.db')
     this.db = new DatabaseSync(this.dbPath)
     this.applyPragmas()
+    this.createBaseSchema()
+    this.migrate()
+    this.seed()
+  }
+
+  /**
+   * 基础表结构。启动和 restore 后的 reopen 共用同一份定义：
+   * 旧备份可能只有 settings 表，reopen 时必须能补出 tasks 等基础表再跑迁移。
+   */
+  private createBaseSchema(): void {
     this.db.exec(`
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks (
@@ -300,8 +310,6 @@ export class Store {
         applied_at TEXT NOT NULL
       );
     `)
-    this.migrate()
-    this.seed()
   }
 
   private applyPragmas(): void {
@@ -320,15 +328,9 @@ export class Store {
     if (!this.closed) return
     this.db = new DatabaseSync(this.dbPath)
     this.applyPragmas()
-    // 恢复的旧备份可能来自 1.13 之前：先补版本表，再走完整 migrate
-    //（其余业务表由各自 CREATE TABLE IF NOT EXISTS 补齐）。
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        name TEXT NOT NULL,
-        applied_at TEXT NOT NULL
-      );
-    `)
+    // 恢复的旧备份可能来自 1.13 之前，甚至只剩 settings 表：先补全部基础表，
+    // 再走完整 migrate，避免 IPC 查询撞上缺表。
+    this.createBaseSchema()
     // 恢复的旧备份可能缺少 1.13 的列/索引；先在进程内补齐，避免重启前
     // 的 IPC 查询撞上旧 schema。
     this.migrate()

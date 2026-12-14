@@ -342,6 +342,13 @@ function createWindow(): void {
     }
     contents.on('will-navigate', blockUntrustedNavigation)
     contents.on('will-redirect', blockUntrustedNavigation)
+    // Electron 45：will-navigate 只管主框架，iframe 子框架必须用 will-frame-navigate 再拦一层。
+    contents.on('will-frame-navigate', (details) => {
+      if (details.url === 'about:blank' || details.url === 'about:srcdoc') return
+      if (isAllowedWebviewUrl(details.url)) return
+      details.preventDefault()
+      logWarn('security', '已拦截 WebView 子框架越权跳转', { url: details.url })
+    })
     contents.setWindowOpenHandler(({ url }) => {
       if (isAllowedWebviewUrl(url)) void contents.loadURL(url)
       else logWarn('security', '已拦截 WebView 弹窗', { url })
@@ -369,6 +376,12 @@ function createWindow(): void {
   }
   mainWindow.webContents.on('will-navigate', guardMainNavigation)
   mainWindow.webContents.on('will-redirect', guardMainNavigation)
+  mainWindow.webContents.on('will-frame-navigate', (details) => {
+    if (details.url === 'about:blank' || details.url === 'about:srcdoc') return
+    if (isAllowedMainWindowUrl(details.url, rendererUrl, rendererEntry)) return
+    details.preventDefault()
+    logWarn('security', '已拦截主窗口子框架越权跳转', { url: details.url })
+  })
   if (rendererUrl) {
     void mainWindow.loadURL(rendererUrl)
   } else {

@@ -224,6 +224,19 @@ export function trackedOwnerCount(): number {
   return timers.size
 }
 
+/**
+ * 卸载一个 Dawn 挂载根时，先通知 vendor 组件从各自的 LIVE 引擎数组里摘除自己。
+ * 只靠 root.remove() 不够：set-06 / set-07 的共享时钟会继续对已卸载对象调用
+ * _frame()，造成内存与 CPU 随滚动单调增长。
+ */
+export function disposeDawnLiveTree(root: HTMLElement): void {
+  const nodes = root.querySelectorAll('[data-dawn-live]')
+  for (const node of Array.from(nodes)) {
+    const dispose = (node as HTMLElement & { __dawnLiveDispose?: () => void }).__dawnLiveDispose
+    if (typeof dispose === 'function') dispose()
+  }
+}
+
 /** Drop ticks retired by disposed component instances. The vendor never removes them, and the
     clock scans this array every frame, so repeated scrolling must not grow it without bound. */
 export function pruneDeadTicks(): void {

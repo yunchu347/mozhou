@@ -57,7 +57,9 @@ export class SessionKeeper {
         return
       }
       if (this.offlineSince === null) this.offlineSince = Date.now()
-      if (!this.reconnecting && Date.now() - this.offlineSince >= 15_000) {
+      // 自动重登必须尊重设置开关：关闭时只保留探测与手动重连，不能偷偷重连。
+      const autoLogin = this.store.getSettings().autoLogin === true
+      if (autoLogin && !this.reconnecting && Date.now() - this.offlineSince >= 15_000) {
         this.reconnecting = true
         this.store.audit('session.guard', 'campus', '连续掉线 15 秒，自动重连校园网')
         logWarn('sessionKeeper', '连续掉线 15 秒，开始重连校园网')

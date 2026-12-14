@@ -1,4 +1,14 @@
-import { dawn, pruneDeadTicks, release, releaseOwner, retain, SHARED_ENGINE_SETS, withOwner, type DawnSet } from './runtime'
+import {
+  dawn,
+  disposeDawnLiveTree,
+  pruneDeadTicks,
+  release,
+  releaseOwner,
+  retain,
+  SHARED_ENGINE_SETS,
+  withOwner,
+  type DawnSet
+} from './runtime'
 
 export interface DawnMountOptions {
   /** Adds the `z-inner` class, which is what sets 06/07 check before accepting pointer and keyboard input. */
@@ -41,7 +51,10 @@ export function mountDawn(set: DawnSet, index: number, host: HTMLElement, option
     }
   })
 
-  for (let i = tickStart; i < dawn.ticks.length; i += 1) dawn.ticks[i].owner = owner
+  // 保存 tick 对象本身，而不是依赖数组下标。pruneDeadTicks 会 splice dawn.ticks，
+  // 之前记录的 tickStart 索引会错位，dispose 时可能把别人的 tick 标死。
+  const ownedTicks = dawn.ticks.slice(tickStart)
+  for (const tick of ownedTicks) tick.owner = owner
   retain(set.id)
 
   return {
@@ -50,10 +63,9 @@ export function mountDawn(set: DawnSet, index: number, host: HTMLElement, option
     failed,
     dispose() {
       release(set.id)
+      disposeDawnLiveTree(root)
       if (!SHARED_ENGINE_SETS.has(set.id)) {
-        for (let i = tickStart; i < dawn.ticks.length; i += 1) {
-          if (dawn.ticks[i].owner === owner) dawn.ticks[i].dead = true
-        }
+        for (const tick of ownedTicks) if (tick.owner === owner) tick.dead = true
         pruneDeadTicks()
       }
       releaseOwner(owner)

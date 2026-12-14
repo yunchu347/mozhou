@@ -254,6 +254,8 @@ function DawnDetail({ entry, onClose }: { entry: Entry; onClose: () => void }): 
 }
 
 export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
+  const reducedRef = useRef(reduced)
+  reducedRef.current = reduced
   const initial = useMemo(readFilters, [])
   const [query, setQuery] = useState(initial.q)
   const [type, setType] = useState(initial.type)
@@ -300,6 +302,8 @@ export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
       disposeAllLabMounts()
       disposeAllSlots()
       stopClock()
+      // 离开动效页时恢复全局设置值，避免 MotionLab 的局部状态泄漏到其他页面。
+      setReducedMotion(reducedRef.current)
     }
   }, [])
 

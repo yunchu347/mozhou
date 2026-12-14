@@ -1787,6 +1787,21 @@ function mk(stage, W, H, cls) {
     try { for (;;) await c.demoFn(g); } catch (err) { if (err !== ABORT) console.error('[06]', cls, err); }
   }
 
+  /* Disposal must detach the component from the shared engine list: the vendor
+     never removed it, so every unmounted card kept _frame() and its timers alive. */
+  c.dispose = () => {
+    const index = LIVE.indexOf(c);
+    if (index >= 0) LIVE.splice(index, 1);
+    c.token++;
+    c.running = false;
+    c.down = false;
+    if (c.tw) { const wait = c.tw; c.tw = null; wait.res(); }
+    // Wake any `later()` awaited by this component's demo so its loop can observe
+    // the bumped token and abort instead of retaining the closure forever.
+    for (let i = WAITS.length - 1; i >= 0; i--) { WAITS[i].res(); WAITS.splice(i, 1); }
+  };
+  root.setAttribute('data-dawn-live', '06');
+  root.__dawnLiveDispose = c.dispose;
   LIVE.push(c);
   return c;
 }
@@ -5824,6 +5839,19 @@ const W7 = (() => {
       try { for (;;) await c.demoFn(g); } catch (err) { if (err !== ABORT) console.error('[07]', cls, err); }
     }
 
+    /* Disposal must detach the component from the shared engine list: the vendor
+       never removed it, so every unmounted card kept _frame() and its timers alive. */
+    c.dispose = () => {
+      const index = LIVE.indexOf(c);
+      if (index >= 0) LIVE.splice(index, 1);
+      c.token++;
+      c.running = false;
+      c.down = false;
+      if (c.tw) { const wait = c.tw; c.tw = null; wait.res(); }
+      for (let i = WAITS.length - 1; i >= 0; i--) { WAITS[i].res(); WAITS.splice(i, 1); }
+    };
+    root.setAttribute('data-dawn-live', '07');
+    root.__dawnLiveDispose = c.dispose;
     LIVE.push(c);
     return c;
   }

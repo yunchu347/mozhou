@@ -21,6 +21,9 @@ export class TaskEngine {
   private timer: NodeJS.Timeout | null = null
   private lastSync = 0
   private busy = false
+  /** 同一错误指纹 10 分钟内只记一条审计，避免每 30 秒同步失败刷屏。 */
+  private lastIncompleteAudit: { fingerprint: string; at: number } | null = null
+  private static readonly INCOMPLETE_AUDIT_INTERVAL_MS = 10 * 60_000
   private readonly drafts: DraftService
 
   constructor(
@@ -106,13 +109,24 @@ export class TaskEngine {
       if (fresh.length === 1) this.store.audit('task.detected', first.id, title)
     }
     if (result.complete !== true) {
-      this.store.audit(
-        'task.sync.incomplete',
-        'lms',
-        `同步不完整，未对账${result.errors?.length ? `：${result.errors.join('；')}` : ''}`
-      )
+      const fingerprint = (result.errors ?? []).join('|') || '(no-detail)'
+      const now = Date.now()
+      const previous = this.lastIncompleteAudit
+      if (
+        !previous ||
+        previous.fingerprint !== fingerprint ||
+        now - previous.at >= TaskEngine.INCOMPLETE_AUDIT_INTERVAL_MS
+      ) {
+        this.store.audit(
+          'task.sync.incomplete',
+          'lms',
+          `同步不完整，未对账${result.errors?.length ? `：${result.errors.join('；')}` : ''}`
+        )
+        this.lastIncompleteAudit = { fingerprint, at: now }
+      }
       return
     }
+    this.lastIncompleteAudit = null
     this.reconcile(result.seenTaskIds)
   }
 

@@ -109,6 +109,13 @@ Write-Step "Automated tests"
 & pnpm test
 if ($LASTEXITCODE -ne 0) { Fail "pnpm test failed" }
 
+Write-Step "Build sidecars"
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot "build_sidecars.ps1") -Target campus
+if ($LASTEXITCODE -ne 0) { Fail "sidecar build failed" }
+$campusSourceExe = Join-Path $root "sidecars\campus\campus_login.exe"
+if (-not (Test-Path -LiteralPath $campusSourceExe)) { Fail "sidecar build missing: $campusSourceExe" }
+Write-Host "sidecar: $campusSourceExe"
+
 Write-Step "Build installer"
 $env:MOZHOU_BUILD_DATE = (Get-Date).ToUniversalTime().ToString("o")
 & pnpm dist
@@ -116,6 +123,21 @@ if ($LASTEXITCODE -ne 0) { Fail "pnpm dist failed" }
 
 if (-not (Test-Path $installer)) { Fail "installer missing: $installer" }
 if (-not (Test-Path $unpackedExe)) { Fail "unpacked build missing: $unpackedExe" }
+
+Write-Step "Verify campus sidecar protocol"
+$campusExe = Join-Path $releaseDir "win-unpacked\resources\sidecars\campus\campus_login.exe"
+if (-not (Test-Path -LiteralPath $campusExe)) { Fail "release sidecar missing: $campusExe" }
+$sidecarOutput = ('{"mode":"status"}' | & $campusExe 2>&1 | Out-String)
+if ($LASTEXITCODE -ne 0) { Fail "campus sidecar exited $($LASTEXITCODE): $sidecarOutput" }
+if ($sidecarOutput -match '参数不足') { Fail "campus sidecar protocol too old（参数不足）：$campusExe" }
+try {
+  $sidecarJson = $sidecarOutput.Trim() | ConvertFrom-Json
+} catch {
+  Fail "campus sidecar did not return JSON: $sidecarOutput"
+}
+if ($null -eq $sidecarJson) { Fail "campus sidecar returned empty JSON" }
+if (-not ($sidecarJson.PSObject.Properties.Name -contains 'ok')) { Fail "campus sidecar JSON missing ok: $sidecarOutput" }
+Write-Host "sidecar protocol ok: $($sidecarOutput.Trim())"
 
 $unpackedVersion = [string](Get-Item $unpackedExe).VersionInfo.FileVersion
 if ($unpackedVersion -ne $version) {

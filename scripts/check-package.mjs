@@ -30,12 +30,20 @@ check(positiveNodeModules.length === 0, `build.files 不得包含任何正向 no
 
 const asarUnpack = pkg.build?.asarUnpack ?? []
 check(
-  Array.isArray(asarUnpack) && asarUnpack.length === 1 && asarUnpack[0] === 'out/main/messageWorker.js',
-  'asarUnpack 只允许保留 out/main/messageWorker.js'
+  Array.isArray(asarUnpack) &&
+    asarUnpack.length === 2 &&
+    asarUnpack[0] === 'out/main/messageWorker.js' &&
+    asarUnpack[1] === 'out/main/chunks/**',
+  'asarUnpack 必须包含 out/main/messageWorker.js 与 out/main/chunks/**'
 )
 check(
   String(pkg.scripts?.test ?? '').includes('node scripts/check-package.mjs'),
   'package.json 的 test 必须接入 scripts/check-package.mjs'
+)
+const releaseScript = read('scripts/release.ps1')
+check(
+  /build_sidecars\.ps1[\s\S]{0,120}-Target campus/.test(releaseScript) && /参数不足/.test(releaseScript),
+  'release.ps1 必须构建 campus sidecar 并做协议冒烟'
 )
 
 /* ---------- 2. out/** 裸 require/import 扫描 ---------- */
@@ -93,6 +101,8 @@ function moduleSpecifiers(file) {
 const outDir = join(root, 'out')
 const outExists = existsSync(outDir)
 const moduleFiles = []
+/** messageWorker 及其相对 chunk 依赖（相对 out/main 的路径集合）。 */
+const workerDependencies = new Set()
 if (outExists) {
   for (const file of walkFiles(outDir)) {
     if (['.js', '.mjs', '.cjs'].includes(extname(file).toLowerCase())) moduleFiles.push(file)
@@ -101,6 +111,28 @@ if (outExists) {
     existsSync(join(outDir, 'main', 'messageWorker.js')),
     'asarUnpack 指向的 out/main/messageWorker.js 不存在'
   )
+  const workerPath = join(outDir, 'main', 'messageWorker.js')
+  if (existsSync(workerPath)) {
+    workerDependencies.add('messageWorker.js')
+    const queue = [workerPath]
+    while (queue.length) {
+      const current = queue.shift()
+      for (const { specifier } of moduleSpecifiers(current)) {
+        if (!specifier.startsWith('.')) continue
+        const target = resolve(dirname(current), specifier)
+        if (!existsSync(target)) {
+          check(false, `messageWorker 依赖的 chunk 不存在：${relative(root, target)}`)
+          continue
+        }
+        if (!target.startsWith(join(outDir, 'main') + '\\') && target !== workerPath) continue
+        const relMain = relative(join(outDir, 'main'), target).replace(/\\/g, '/')
+        if (!workerDependencies.has(relMain)) {
+          workerDependencies.add(relMain)
+          queue.push(target)
+        }
+      }
+    }
+  }
 }
 
 const badSpecifiers = []
@@ -146,6 +178,20 @@ const asarCandidates = [
   join(root, 'release', 'resources', 'app.asar')
 ]
 const asarPath = asarCandidates.find((candidate) => existsSync(candidate))
+const unpackedCandidates = [
+  join(root, 'release', 'win-unpacked', 'resources', 'app.asar.unpacked'),
+  join(root, 'release', 'resources', 'app.asar.unpacked')
+]
+const unpackedDir = unpackedCandidates.find((candidate) => existsSync(candidate))
+if (asarPath && workerDependencies.size && !unpackedDir) {
+  check(false, '存在 app.asar 但缺少 app.asar.unpacked（messageWorker 无法加载）')
+}
+if (unpackedDir && workerDependencies.size) {
+  for (const relMain of workerDependencies) {
+    const unpackedFile = join(unpackedDir, 'out', 'main', relMain)
+    check(existsSync(unpackedFile), `app.asar.unpacked 缺少 messageWorker 依赖：out/main/${relMain}`)
+  }
+}
 let asarBytes = 0
 if (asarPath) {
   asarBytes = statSync(asarPath).size
