@@ -297,9 +297,14 @@ export class UpdateService {
       this.progress = undefined
       throw new Error('缺少下载记录中的 SHA256，安装包已删除')
     }
-    const digest = (await sha256File(path)).toLowerCase()
-    if (!digest || digest !== expected.toLowerCase()) {
-      removeInstaller(path)
+    const digest = await sha256File(path)
+    if (!digest) throw new Error('安装包校验失败')
+    if (digest.toLowerCase() !== expected) {
+      try {
+        unlinkSync(path)
+      } catch {
+        // 删除失败也要继续报错，不能把未通过校验的包交给安装器。
+      }
       this.downloadedPath = undefined
       this.downloadedVersion = undefined
       this.downloadedDigest = undefined

@@ -239,6 +239,7 @@ const makeTask = () => ({
 })
 const { LmsService } = loadModule('src/main/services/lms.ts', {
   electron: electronMock,
+  '../../shared/courseName': loadModule('src/shared/courseName.ts'),
   './database': { Store: class {} },
   './lmsEndpoint': endpointModule,
   './logger': { logWarn: () => undefined }

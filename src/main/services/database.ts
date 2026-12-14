@@ -177,8 +177,10 @@ export class Store {
   private pdfFtsReady = false
   private closed = false
   private housekeepingTimer: ReturnType<typeof setInterval> | null = null
+  private readonly hasLlmApiKey: () => boolean
 
-  constructor(private readonly hasLlmApiKey: () => boolean = () => false) {
+  constructor(hasLlmApiKey: () => boolean = () => false) {
+    this.hasLlmApiKey = hasLlmApiKey
     const dir = join(app.getPath('userData'), 'data')
     mkdirSync(dir, { recursive: true })
     this.dbPath = join(dir, 'mozhou.db')

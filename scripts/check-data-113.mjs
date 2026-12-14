@@ -126,6 +126,8 @@ try {
     'node:module': { createRequire },
     'node:path': { join },
     'node:fs': { mkdirSync },
+    '../../shared/auditRedaction': loadModule('src/shared/auditRedaction.ts'),
+    '../../shared/courseName': loadModule('src/shared/courseName.ts'),
     './logger': { logWarn: () => {} }
   })
   store = new dbModule.Store()
@@ -326,6 +328,8 @@ try {
     'node:module': { createRequire },
     'node:path': { join },
     'node:fs': { mkdirSync },
+    '../../shared/auditRedaction': loadModule('src/shared/auditRedaction.ts'),
+    '../../shared/courseName': loadModule('src/shared/courseName.ts'),
     './logger': { logWarn: () => {} }
   })
   const realBackupModule = loadModule('src/main/services/backup.ts', {

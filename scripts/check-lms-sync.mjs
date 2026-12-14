@@ -69,6 +69,7 @@ const electronMock = {
 }
 const { LmsService } = loadModule('src/main/services/lms.ts', {
   electron: electronMock,
+  '../../shared/courseName': loadModule('src/shared/courseName.ts'),
   './database': { Store: class {} },
   './lmsEndpoint': loadModule('src/main/services/lmsEndpoint.ts'),
   './logger': { logWarn: () => undefined }
@@ -216,6 +217,7 @@ try {
     'node:path': { join },
     'node:fs': { mkdirSync },
     '../../shared/auditRedaction': loadModule('src/shared/auditRedaction.ts'),
+    '../../shared/courseName': loadModule('src/shared/courseName.ts'),
     './logger': { logWarn: () => undefined }
   })
   store = new dbModule.Store()
