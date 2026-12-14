@@ -28,6 +28,7 @@ import type {
   NotificationItem,
   PdfListResult,
   PdfOpenResult,
+  PdfSearchResult,
   UserProfile
 } from '../shared/types'
 import type {
@@ -173,7 +174,10 @@ const api: AppApi = {
 
   listPdfs: (): Promise<PdfListResult> => invoke(IPC.pdfList),
   openPdf: (path: string): Promise<PdfOpenResult> => invoke(IPC.pdfOpen, path),
-  pickPdf: (): Promise<PdfOpenResult> => invoke(IPC.pdfPick)
+  pickPdf: (): Promise<PdfOpenResult> => invoke(IPC.pdfPick),
+  searchPdfs: (query: string, limit?: number): Promise<PdfSearchResult> =>
+    invoke(IPC.pdfSearch, { query, limit }),
+  openPdfAt: (path: string, page: number): Promise<PdfOpenResult> => invoke(IPC.pdfOpenAt, { path, page })
 }
 
 contextBridge.exposeInMainWorld('mozhou', api)

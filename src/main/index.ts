@@ -26,7 +26,9 @@ import {
   validateEhallFormRequest,
   validateEhallSubmitPayload,
   validateHistoryQuery,
+  validatePdfOpenAt,
   validatePdfPath,
+  validatePdfSearch,
   validatePlatformOnly,
   validateSearchQuery,
   validateSendMessage,
@@ -55,6 +57,7 @@ import { HardwareService } from './services/hardware'
 import { LlbotSupervisor } from './services/llbot'
 import { BackupService } from './services/backup'
 import { disposePdf, listPdfs, openPdf, pickPdf } from './services/pdf'
+import { PdfTextService } from './services/pdfText'
 import { ensureLogsDir, getLogsPath, logError, logInfo, logWarn, redact } from './services/logger'
 import { MozhouError } from './services/errors'
 
@@ -89,6 +92,7 @@ let library: LibraryService
 let trayService: TrayService
 let hardware: HardwareService
 let llbot: LlbotSupervisor
+let pdfText: PdfTextService
 let backups: BackupService
 let isQuitting = false
 let activeWebContents: WebContents | null = null
@@ -625,6 +629,10 @@ function registerIpc(): void {
   registerHandler(IPC.pdfList, noInput, () => listPdfs())
   registerHandler(IPC.pdfOpen, validatePdfPath, (path) => openPdf(path))
   registerHandler(IPC.pdfPick, noInput, () => pickPdf(mainWindow))
+  registerHandler(IPC.pdfSearch, validatePdfSearch, (input) => pdfText.search(input.query, input.limit), {
+    timeoutMs: 120_000
+  })
+  registerHandler(IPC.pdfOpenAt, validatePdfOpenAt, (input) => openPdf(input.path, input.page))
 }
 
 app.whenReady().then(async () => {
@@ -632,6 +640,7 @@ app.whenReady().then(async () => {
   ensureLogsDir()
   configureSessionSecurity()
   store = new Store()
+  pdfText = new PdfTextService(store)
   backups = new BackupService(store, {
     quiesce: () => {
       taskEngine?.stop()

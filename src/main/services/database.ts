@@ -6,7 +6,8 @@ import type {
   AppSettings,
   AssignmentTask,
   MessageItem,
-  NotificationItem
+  NotificationItem,
+  PdfTextState
 } from '../../shared/types'
 import type { PortalSubmission, PortalSubmissionStatus } from '../../shared/formTypes'
 import type { WindowState } from '../../shared/contracts'
@@ -112,10 +113,32 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoSubmitAfterConfirm: false
 }
 
+/** PDF 索引中一份文档的持久化状态。 */
+export interface PdfDocumentRecord {
+  path: string
+  name: string
+  size: number
+  mtime: number
+  state: PdfTextState
+  pageCount: number
+  charCount: number
+  message: string
+  indexedAt: string
+}
+
+/** PDF 页级 FTS 命中行（snippet 由服务层生成）。 */
+export interface PdfPageSearchRow {
+  path: string
+  name: string
+  page: number
+  text: string
+}
+
 export class Store {
   private readonly db: DatabaseInstance
   private readonly dbPath: string
   private ftsReady = false
+  private pdfFtsReady = false
 
   constructor() {
     const dir = join(app.getPath('userData'), 'data')
@@ -256,6 +279,7 @@ export class Store {
       }
     }
     this.migrateSearchIndex()
+    this.migratePdfSearchIndex()
   }
 
   /**
@@ -295,6 +319,43 @@ export class Store {
     } catch (error) {
       this.ftsReady = false
       logWarn('database', 'FTS5 不可用，消息搜索回退到 LIKE 扫描', error)
+    }
+  }
+
+  /**
+   * PDF 全文检索索引：pdf_documents 保存每份 PDF 的提取状态，
+   * pdf_pages_fts 按页存文本（trigram 分词，和 chat_messages_fts 同一模式）。
+   * 页级行由 pdfText 服务在提取后事务性重建，因为一条文档记录无法拆出页码。
+   */
+  private migratePdfSearchIndex(): void {
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS pdf_documents (
+          path TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          size INTEGER NOT NULL,
+          mtime INTEGER NOT NULL,
+          state TEXT NOT NULL,
+          page_count INTEGER NOT NULL DEFAULT 0,
+          char_count INTEGER NOT NULL DEFAULT 0,
+          message TEXT NOT NULL DEFAULT '',
+          indexed_at TEXT NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS pdf_pages (
+          path TEXT NOT NULL,
+          page INTEGER NOT NULL,
+          text TEXT NOT NULL,
+          PRIMARY KEY (path, page)
+        );
+        CREATE VIRTUAL TABLE IF NOT EXISTS pdf_pages_fts USING fts5(
+          text, path UNINDEXED, page UNINDEXED, tokenize='trigram'
+        );
+        CREATE INDEX IF NOT EXISTS idx_pdf_documents_mtime ON pdf_documents(mtime);
+      `)
+      this.pdfFtsReady = true
+    } catch (error) {
+      this.pdfFtsReady = false
+      logWarn('database', 'PDF FTS5 不可用，PDF 搜索回退到 LIKE 扫描', error)
     }
   }
 
@@ -879,6 +940,152 @@ export class Store {
       text: cleanDisplayText(String(row.text ?? ''), String(row.kind ?? 'text')),
       createdAt: String(row.createdAt),
       urgent: Boolean(row.urgent)
+    }))
+  }
+
+  // --- PDF 全文检索 ---------------------------------------------------
+
+  getPdfDocument(path: string): PdfDocumentRecord | null {
+    const row = this.db.prepare(
+      `SELECT path, name, size, mtime, state, page_count AS pageCount,
+              char_count AS charCount, message, indexed_at AS indexedAt
+       FROM pdf_documents WHERE path = ?`
+    ).get(path) as Record<string, unknown> | undefined
+    if (!row) return null
+    return {
+      path: String(row.path),
+      name: String(row.name),
+      size: Number(row.size),
+      mtime: Number(row.mtime),
+      state: String(row.state) as PdfTextState,
+      pageCount: Number(row.pageCount),
+      charCount: Number(row.charCount),
+      message: String(row.message ?? ''),
+      indexedAt: String(row.indexedAt)
+    }
+  }
+
+  listPdfDocuments(): PdfDocumentRecord[] {
+    const rows = this.db.prepare(
+      `SELECT path, name, size, mtime, state, page_count AS pageCount,
+              char_count AS charCount, message, indexed_at AS indexedAt
+       FROM pdf_documents ORDER BY mtime DESC`
+    ).all() as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      path: String(row.path),
+      name: String(row.name),
+      size: Number(row.size),
+      mtime: Number(row.mtime),
+      state: String(row.state) as PdfTextState,
+      pageCount: Number(row.pageCount),
+      charCount: Number(row.charCount),
+      message: String(row.message ?? ''),
+      indexedAt: String(row.indexedAt)
+    }))
+  }
+
+  deletePdfDocument(path: string): void {
+    this.db.prepare('DELETE FROM pdf_documents WHERE path = ?').run(path)
+    this.db.prepare('DELETE FROM pdf_pages WHERE path = ?').run(path)
+    if (this.pdfFtsReady) this.db.prepare('DELETE FROM pdf_pages_fts WHERE path = ?').run(path)
+  }
+
+  /** 事务性写入一份 PDF 的状态与页级 FTS 行；旧页先删干净，避免残留。 */
+  upsertPdfDocument(record: PdfDocumentRecord, pages: readonly string[]): void {
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db.prepare(
+        `INSERT INTO pdf_documents (path, name, size, mtime, state, page_count, char_count, message, indexed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(path) DO UPDATE SET
+           name = excluded.name, size = excluded.size, mtime = excluded.mtime,
+           state = excluded.state, page_count = excluded.page_count,
+           char_count = excluded.char_count, message = excluded.message,
+           indexed_at = excluded.indexed_at`
+      ).run(
+        record.path,
+        record.name,
+        record.size,
+        record.mtime,
+        record.state,
+        record.pageCount,
+        record.charCount,
+        record.message,
+        record.indexedAt
+      )
+      if (this.pdfFtsReady) {
+        this.db.prepare('DELETE FROM pdf_pages_fts WHERE path = ?').run(record.path)
+      }
+      this.db.prepare('DELETE FROM pdf_pages WHERE path = ?').run(record.path)
+      if (record.state === 'ok') {
+        const insertPage = this.db.prepare('INSERT INTO pdf_pages (path, page, text) VALUES (?, ?, ?)')
+        const insertFts = this.pdfFtsReady
+          ? this.db.prepare('INSERT INTO pdf_pages_fts (text, path, page) VALUES (?, ?, ?)')
+          : null
+        pages.forEach((page, index) => {
+          insertPage.run(record.path, index + 1, page)
+          insertFts?.run(page, record.path, String(index + 1))
+        })
+      }
+      this.db.exec('COMMIT')
+    } catch (error) {
+      this.db.exec('ROLLBACK')
+      throw error
+    }
+  }
+
+  /** 一份 PDF 的页数、字符数汇总（用于搜索页顶部说明）。 */
+  countPdfDocuments(): { total: number; indexed: number; scanned: number; failed: number } {
+    const rows = this.db.prepare('SELECT state, COUNT(*) AS n FROM pdf_documents GROUP BY state').all() as Array<{
+      state: string
+      n: number
+    }>
+    const counts = { total: 0, indexed: 0, scanned: 0, failed: 0 }
+    for (const row of rows) {
+      const n = Number(row.n)
+      counts.total += n
+      if (row.state === 'ok') counts.indexed += n
+      else if (row.state === 'no_text_layer') counts.scanned += n
+      else counts.failed += n
+    }
+    return counts
+  }
+
+  /** 页级全文检索：trigram FTS 对 ≥3 字词生效，1-2 字走 LIKE 兜底。 */
+  searchPdfPages(query: string, limit = 30): PdfPageSearchRow[] {
+    const keyword = query.trim()
+    if (!keyword) return []
+    let rows: Array<Record<string, unknown>> = []
+    if (this.pdfFtsReady && keyword.length >= 3) {
+      try {
+        const match = `"${keyword.replace(/"/g, '""')}"`
+        rows = this.db.prepare(
+          `SELECT f.path, d.name, f.page, f.text
+           FROM pdf_pages_fts f
+           JOIN pdf_documents d ON d.path = f.path
+           WHERE pdf_pages_fts MATCH ?
+           ORDER BY rank
+           LIMIT ?`
+        ).all(match, limit) as Array<Record<string, unknown>>
+      } catch {
+        rows = []
+      }
+    }
+    if (!this.pdfFtsReady || (rows.length === 0 && keyword.length < 3)) {
+      const pattern = `%${keyword.replace(/[\\%_]/g, '\\$&')}%`
+      rows = this.db.prepare(
+        `SELECT f.path, d.name, f.page, f.text
+         FROM pdf_pages f
+         JOIN pdf_documents d ON d.path = f.path
+         WHERE f.text LIKE ? ESCAPE '\\'
+         LIMIT ?`
+      ).all(pattern, limit) as Array<Record<string, unknown>>
+    }
+    return rows.map((row) => ({
+      path: String(row.path),
+      name: String(row.name),
+      page: Number(row.page),
+      text: String(row.text ?? '')
     }))
   }
 

@@ -42,6 +42,49 @@ export function validatePdfPath(value: unknown): string {
   return path
 }
 
+export interface PdfSearchInput {
+  query: string
+  limit: number
+}
+
+/** 校验 `pdf:search`：搜索词 1-200 字，limit 1-100；拒绝 NUL。 */
+export function validatePdfSearch(value: unknown): PdfSearchInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new MozhouError('VALIDATION_FAILED', 'PDF 搜索参数不合法')
+  }
+  const input = value as Record<string, unknown>
+  const query = asString(input.query, '搜索词', { min: 1, max: 200 })
+  if (query.includes('\u0000')) throw new MozhouError('VALIDATION_FAILED', '搜索词不合法')
+  let limit = 30
+  if (input.limit !== undefined) {
+    const parsed = Number(input.limit)
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+      throw new MozhouError('VALIDATION_FAILED', '搜索条数必须在 1-100 之间')
+    }
+    limit = parsed
+  }
+  return { query, limit }
+}
+
+export interface PdfOpenAtInput {
+  path: string
+  page: number
+}
+
+/** 校验 `pdf:openAt`：路径复用 PDF 守卫，页码 1-100000 的整数。 */
+export function validatePdfOpenAt(value: unknown): PdfOpenAtInput {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    throw new MozhouError('VALIDATION_FAILED', 'PDF 跳页参数不合法')
+  }
+  const input = value as Record<string, unknown>
+  const path = validatePdfPath(input.path)
+  const page = Number(input.page)
+  if (!Number.isInteger(page) || page < 1 || page > 100_000) {
+    throw new MozhouError('VALIDATION_FAILED', 'PDF 页码不合法')
+  }
+  return { path, page }
+}
+
 export function asBase64Image(value: unknown): string {
   const text = asString(value, '验证码图片', { min: 20, max: 4_000_000 })
   if (!/^[A-Za-z0-9+/=\r\n]+$/.test(text)) {

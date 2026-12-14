@@ -21,6 +21,7 @@
     "@fluentui/react-components": "^9.72.0",
     "@fluentui/react-icons": "^2.0.300",
     "electron-updater": "^6.3.9",
+    "pdfjs-dist": "6.5.438",
     "piscina": "5.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
@@ -55,6 +56,14 @@
       "node_modules/@napi-rs/nice/**/*"
     ],
     "extraResources": [
+      {
+        "from": "node_modules/pdfjs-dist/legacy/build",
+        "to": "pdfjs",
+        "filter": [
+          "pdf.mjs",
+          "pdf.worker.mjs"
+        ]
+      },
       {
         "from": "sidecars",
         "to": "sidecars",

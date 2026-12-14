@@ -21,6 +21,7 @@ import { isAllowedPdfPath, isOversizedPdf, isPdfPath, MAX_PDF_BYTES } from '../s
 /** 内置 viewer 的窗口在我们手里，便于复用与清理。 */
 let pdfWindow: BrowserWindow | null = null
 let pdfWindowPath: string | null = null
+let pdfWindowPage = 1
 
 /** 用户经「打开文件」对话框显式选择的 PDF（会话内一次性放行）。 */
 const dialogChosen = new Set<string>()
@@ -140,11 +141,24 @@ function lockDownWindow(win: BrowserWindow, allowedFile: string): void {
   })
 }
 
-/** 在独立只读窗口内打开一个已通过校验的 PDF。 */
-export function openPdf(target: string): PdfOpenResult {
+/**
+ * 在独立只读窗口内打开一个已通过校验的 PDF。
+ * 可选 page 仅给全文检索的「跳到第 N 页」用：仍走 file:// + 内置 viewer，
+ * 只追加 Chromium PDF viewer 支持的 #page=N 片段，不改 pdf:open 原行为。
+ */
+export function openPdf(target: string, page = 1): PdfOpenResult {
   const normalized = assertOpenablePdf(target)
+  const safePage = Number.isInteger(page) && page > 0 ? page : 1
+  const fileUrl = `${pathToFileURL(normalized).toString()}${safePage > 1 ? `#page=${safePage}` : ''}`
 
-  if (pdfWindow && !pdfWindow.isDestroyed() && pdfWindowPath === normalized) {
+  if (pdfWindow && !pdfWindow.isDestroyed() && pdfWindowPath === normalized && pdfWindowPage === safePage) {
+    pdfWindow.show()
+    pdfWindow.focus()
+    return { opened: true, path: normalized }
+  }
+  if (pdfWindow && !pdfWindow.isDestroyed() && pdfWindowPath === normalized && safePage > 1) {
+    pdfWindowPage = safePage
+    void pdfWindow.loadURL(fileUrl)
     pdfWindow.show()
     pdfWindow.focus()
     return { opened: true, path: normalized }
@@ -172,6 +186,7 @@ export function openPdf(target: string): PdfOpenResult {
   })
   pdfWindow = win
   pdfWindowPath = normalized
+  pdfWindowPage = safePage
   lockDownWindow(win, normalized)
 
   win.once('ready-to-show', () => win.show())
@@ -179,10 +194,10 @@ export function openPdf(target: string): PdfOpenResult {
     if (pdfWindow === win) {
       pdfWindow = null
       pdfWindowPath = null
+      pdfWindowPage = 1
     }
   })
 
-  const fileUrl = pathToFileURL(normalized).toString()
   void win.loadURL(fileUrl)
   return { opened: true, path: normalized }
 }
@@ -192,5 +207,6 @@ export function disposePdf(): void {
   if (pdfWindow && !pdfWindow.isDestroyed()) pdfWindow.destroy()
   pdfWindow = null
   pdfWindowPath = null
+  pdfWindowPage = 1
   dialogChosen.clear()
 }
