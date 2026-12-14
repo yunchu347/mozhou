@@ -41,8 +41,25 @@ export class CampusService {
     consecutiveFailures: 0
   }
   private lastProbeAt = 0
+  private lastAuditedOnline: boolean | null = null
 
   constructor(private readonly vault: CredentialVault, private readonly store: Store) {}
+
+  /**
+   * 审计去噪：30 秒一次的自动探测是心跳，不写审计。只有在线状态真实跳变
+   * （在线→离线 / 离线→在线）或用户手动探测时才落一条 campus.status，
+   * 避免 audit_logs 被重复心跳淹没。lastAuditedOnline 单独记录，保证并发
+   * 或重连之后不会把同一次跳变重复写两遍。
+   */
+  private commitStatus(next: CampusStatus, manual = false): void {
+    const previousOnline = this.lastAuditedOnline ?? this.last.online
+    this.last = next
+    const changed = previousOnline !== next.online
+    this.lastAuditedOnline = next.online
+    if (!changed && !manual) return
+    const reason = manual ? '手动探测' : next.online ? '离线→在线' : '在线→离线'
+    this.store.audit('campus.status', 'campus', `${reason}：${next.message}`)
+  }
 
   status(): CampusStatus {
     const credential = this.vault.status('campus')
@@ -58,13 +75,13 @@ export class CampusService {
     // Cheap OS check first: the 5-second SessionKeeper loop must not spawn a
     // sidecar process five times a minute when the machine is simply offline.
     if (!force && !net.isOnline()) {
-      this.last = {
+      this.commitStatus({
         ...this.last,
         online: false,
         configured: this.vault.status('campus').saved,
         message: '本机当前离线',
         lastCheck: new Date().toISOString()
-      }
+      })
       this.lastProbeAt = Date.now()
       return this.status()
     }
@@ -72,7 +89,7 @@ export class CampusService {
     this.lastProbeAt = Date.now()
     const runner = this.runner()
     if (!runner) {
-      this.last = {
+      this.commitStatus({
         ...this.last,
         online: net.isOnline(),
         configured: this.vault.status('campus').saved,
@@ -80,13 +97,13 @@ export class CampusService {
         consecutiveFailures: this.last.consecutiveFailures + 1,
         lastError: 'sidecar 未安装',
         lastCheck: new Date().toISOString()
-      }
+      }, force)
       return this.status()
     }
     const result = await this.run(runner, ['status'], 8_000)
     const credential = this.vault.status('campus')
     const online = Boolean(result?.ok && result?.online)
-    this.last = {
+    this.commitStatus({
       online,
       configured: credential.saved,
       carrier: this.store.getSettings().campusCarrier,
@@ -97,8 +114,7 @@ export class CampusService {
       consecutiveFailures: online ? 0 : this.last.consecutiveFailures + 1,
       lastError: result?.ok === false ? result.message : undefined,
       lastCheck: new Date().toISOString()
-    }
-    this.store.audit('campus.status', 'campus', this.last.message)
+    }, force)
     return this.status()
   }
 
@@ -110,17 +126,19 @@ export class CampusService {
     const credential = this.vault.get('campus')
     if (!credential) {
       this.last = { ...this.status(), message: '没有保存校园网账号，请先在设置中填写' }
+      this.store.audit('campus.reconnect', 'campus', this.last.message)
       return this.last
     }
     const runner = this.runner()
     if (!runner) {
       this.last = { ...this.status(), message: '校园网登录 sidecar 未安装' }
+      this.store.audit('campus.reconnect', 'campus', this.last.message)
       return this.last
     }
     const carrier = this.store.getSettings().campusCarrier
     const result = await this.run(runner, ['login', credential.username, credential.password, carrier])
     const online = Boolean(result?.ok && result?.online)
-    this.last = {
+    const next: CampusStatus = {
       online,
       configured: true,
       carrier,
@@ -134,7 +152,9 @@ export class CampusService {
       lastError: result?.ok === false ? result.message : undefined,
       lastCheck: new Date().toISOString()
     }
-    this.store.audit('campus.reconnect', 'campus', this.last.message)
+    this.last = next
+    this.lastAuditedOnline = online
+    this.store.audit('campus.reconnect', 'campus', next.message)
     return this.last
   }
 

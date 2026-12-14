@@ -20,7 +20,7 @@ import type {
   MessageThreadView
 } from '../../shared/messaging'
 import type { TimetableSnapshot } from '../../shared/timetable'
-import type { AuditLogEntry } from '../../shared/contracts'
+import type { AuditLogEntry, AuditLogQuery } from '../../shared/contracts'
 import { logWarn } from './logger'
 
 type DatabaseInstance = {
@@ -111,6 +111,12 @@ const DEFAULT_SETTINGS: AppSettings = {
   autoDraft: true,
   autoSubmitAfterConfirm: false
 }
+
+/**
+ * 高频心跳类审计动作：默认从操作记录列表中排除，只有显式过滤或打开
+ * 「显示心跳」时才返回。前缀匹配同时覆盖 `campus.status` 及其子动作。
+ */
+const AUDIT_HEARTBEAT_PREFIXES = ['campus.status'] as const
 
 export class Store {
   private readonly db: DatabaseInstance
@@ -207,6 +213,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS audit_logs (
         id TEXT PRIMARY KEY, action TEXT, target TEXT, detail TEXT, created_at TEXT
       );
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_created_at ON audit_logs(created_at DESC);
+      CREATE INDEX IF NOT EXISTS idx_audit_logs_action_created_at ON audit_logs(action, created_at DESC);
       CREATE TABLE IF NOT EXISTS portal_submissions (
         id TEXT PRIMARY KEY, service_id TEXT NOT NULL, service_title TEXT NOT NULL,
         status TEXT NOT NULL, receipt_id TEXT, message TEXT NOT NULL,
@@ -1142,18 +1150,52 @@ export class Store {
     )
   }
 
-  /** 审计日志只读视图：按时间倒序分页，可按动作前缀过滤（如 "task."）。 */
-  listAuditLogs(options: { limit?: number; offset?: number; actionPrefix?: string } = {}): AuditLogEntry[] {
+  /**
+   * 审计查询条件：action 为精确过滤，actionPrefix 为前缀过滤（如 "task."）。
+   * 心跳类动作（campus.status）默认排除；显式按心跳过滤或
+   * excludeHeartbeats=false 时返回。
+   */
+  private auditWhere(options: AuditLogQuery): { clause: string; params: string[] } {
+    const clauses: string[] = []
+    const params: string[] = []
+    const action = (options.action ?? '').trim()
+    const prefix = (options.actionPrefix ?? '').trim()
+    if (action) {
+      clauses.push('action = ?')
+      params.push(action)
+    } else if (prefix) {
+      clauses.push('action LIKE ?')
+      params.push(`${prefix}%`)
+    }
+    const explicitHeartbeat = Boolean(
+      (action &&
+        AUDIT_HEARTBEAT_PREFIXES.some(
+          (heartbeat) => action === heartbeat || action.startsWith(`${heartbeat}.`)
+        )) ||
+        (prefix &&
+          AUDIT_HEARTBEAT_PREFIXES.some(
+            (heartbeat) => heartbeat.startsWith(prefix) || prefix.startsWith(heartbeat)
+          ))
+    )
+    if (options.excludeHeartbeats !== false && !explicitHeartbeat) {
+      for (const heartbeat of AUDIT_HEARTBEAT_PREFIXES) {
+        clauses.push('action NOT LIKE ?')
+        params.push(`${heartbeat}%`)
+      }
+    }
+    return { clause: clauses.length ? `WHERE ${clauses.join(' AND ')}` : '', params }
+  }
+
+  /** 审计日志只读视图：按时间倒序分页，可按动作精确/前缀过滤并默认排除心跳。 */
+  listAuditLogs(options: AuditLogQuery = {}): AuditLogEntry[] {
     const limit = Math.min(Math.max(1, options.limit ?? 100), 500)
     const offset = Math.max(0, options.offset ?? 0)
-    const prefix = (options.actionPrefix ?? '').trim()
-    const rows = prefix
-      ? this.db.prepare(
-          'SELECT id, action, target, detail, created_at FROM audit_logs WHERE action LIKE ? ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
-        ).all(`${prefix}%`, limit, offset)
-      : this.db.prepare(
-          'SELECT id, action, target, detail, created_at FROM audit_logs ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?'
-        ).all(limit, offset)
+    const { clause, params } = this.auditWhere(options)
+    const rows = this.db
+      .prepare(
+        `SELECT id, action, target, detail, created_at FROM audit_logs ${clause} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`
+      )
+      .all(...params, limit, offset)
     return (rows as Array<Record<string, unknown>>).map((row) => ({
       id: String(row.id),
       action: String(row.action),
@@ -1163,11 +1205,10 @@ export class Store {
     }))
   }
 
-  countAuditLogs(actionPrefix = ''): number {
-    const prefix = actionPrefix.trim()
-    const row = prefix
-      ? this.db.prepare('SELECT COUNT(*) AS n FROM audit_logs WHERE action LIKE ?').get(`${prefix}%`) as { n: number }
-      : this.db.prepare('SELECT COUNT(*) AS n FROM audit_logs').get() as { n: number }
+  countAuditLogs(options: AuditLogQuery | string = {}): number {
+    const query: AuditLogQuery = typeof options === 'string' ? { actionPrefix: options } : options
+    const { clause, params } = this.auditWhere(query)
+    const row = this.db.prepare(`SELECT COUNT(*) AS n FROM audit_logs ${clause}`).get(...params) as { n: number }
     return Number(row?.n ?? 0)
   }
 

@@ -11,7 +11,8 @@ import type {
   TaskDetail,
   UpdateInfo,
   UpdateProgress,
-  AuditPage
+  AuditPage,
+  AuditLogQuery
 } from '../shared/contracts'
 import { IPC } from '../shared/contracts'
 import type {
@@ -89,7 +90,7 @@ const api: AppApi = {
   downloadUpdate: (): Promise<UpdateProgress> => invoke(IPC.appDownloadUpdate),
   installUpdate: (): Promise<string> => invoke(IPC.appInstallUpdate),
   getUpdateProgress: (): Promise<UpdateProgress | null> => invoke(IPC.appUpdateProgress),
-  listAuditLogs: (query: { limit?: number; offset?: number; actionPrefix?: string }): Promise<AuditPage> => invoke(IPC.auditList, query),
+  listAuditLogs: (query: AuditLogQuery): Promise<AuditPage> => invoke(IPC.auditList, query),
   getDiagnostics: (): Promise<DiagnosticsSnapshot> => invoke(IPC.appDiagnostics),
   exportDiagnostics: (): Promise<{ path: string }> => invoke(IPC.appExportDiagnostics),
   listBackups: (): Promise<BackupInfo[]> => invoke(IPC.backupList),

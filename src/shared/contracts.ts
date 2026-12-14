@@ -231,6 +231,17 @@ export interface AuditLogEntry {
   createdAt: string
 }
 
+export interface AuditLogQuery {
+  limit?: number
+  offset?: number
+  /** 动作前缀过滤，如 "task."；显式匹配心跳前缀时会返回心跳记录。 */
+  actionPrefix?: string
+  /** 动作精确过滤，如 "campus.status"。 */
+  action?: string
+  /** 默认 true；传 false 表示列表包含 campus.status 心跳记录。 */
+  excludeHeartbeats?: boolean
+}
+
 export interface AuditPage {
   items: AuditLogEntry[]
   total: number
@@ -269,7 +280,7 @@ export interface AppApi {
   downloadUpdate: () => Promise<UpdateProgress>
   installUpdate: () => Promise<string>
   getUpdateProgress: () => Promise<UpdateProgress | null>
-  listAuditLogs: (query: { limit?: number; offset?: number; actionPrefix?: string }) => Promise<AuditPage>
+  listAuditLogs: (query: AuditLogQuery) => Promise<AuditPage>
   getDiagnostics: () => Promise<DiagnosticsSnapshot>
   exportDiagnostics: () => Promise<{ path: string }>
   listBackups: () => Promise<BackupInfo[]>
