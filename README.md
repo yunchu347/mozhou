@@ -233,3 +233,7 @@ QQ 本地索引默认自动查找 `%LOCALAPPDATA%\dsh-qqnt-chat-export\work\inde
 - 作业提交必须经过三审三校 + 用户确认；未确认不会自动提交，也不伪造审校结果。
 - 隐藏表单窗口启用 `contextIsolation=yes`、`nodeIntegration=no`；主进程只接受白名单 IPC 与合法本地路径。
 - `app:open-path` 只允许打开用户数据目录、日志目录和应用资源目录。
+
+## License
+
+本项目以 MIT 许可证开源，详见 [LICENSE](LICENSE)。
