@@ -31,7 +31,10 @@ function prettyAction(action: string): string {
     'task.submit.failed': '提交失败',
     'settings.update': '修改设置',
     'credentials.save': '保存凭据',
-    'credentials.clear': '清除凭据'
+    'credentials.clear': '清除凭据',
+    'campus.status': '校园网状态',
+    'campus.reconnect': '校园网重连',
+    'session.guard': '会话守护'
   }
   return map[action] ?? action
 }
@@ -64,15 +67,21 @@ export function AuditPage() {
   const [items, setItems] = useState<AuditLogEntry[]>([])
   const [total, setTotal] = useState(0)
   const [prefix, setPrefix] = useState('')
+  const [showHeartbeats, setShowHeartbeats] = useState(false)
   const [page, setPage] = useState(0)
   const [expanded, setExpanded] = useState<string | null>(null)
   const [notice, setNotice] = useState('')
 
   const load = useCallback(async () => {
-    const result = await window.mozhou.listAuditLogs({ limit: PAGE, offset: page * PAGE, actionPrefix: prefix })
+    const result = await window.mozhou.listAuditLogs({
+      limit: PAGE,
+      offset: page * PAGE,
+      actionPrefix: prefix,
+      excludeHeartbeats: !showHeartbeats
+    })
     setItems(result.items)
     setTotal(result.total)
-  }, [page, prefix])
+  }, [page, prefix, showHeartbeats])
 
   useEffect(() => {
     void load().catch((error) => setNotice(error instanceof Error ? error.message : String(error)))
@@ -86,7 +95,12 @@ export function AuditPage() {
   }, [items])
 
   const exportCsv = async () => {
-    const all = await window.mozhou.listAuditLogs({ limit: 500, offset: 0, actionPrefix: prefix })
+    const all = await window.mozhou.listAuditLogs({
+      limit: 500,
+      offset: 0,
+      actionPrefix: prefix,
+      excludeHeartbeats: !showHeartbeats
+    })
     const blob = new Blob([toCsv(all.items)], { type: 'text/csv;charset=utf-8' })
     const url = URL.createObjectURL(blob)
     const anchor = document.createElement('a')
@@ -129,6 +143,18 @@ export function AuditPage() {
             </button>
           )
         })}
+        <button
+          className={`chip ${showHeartbeats ? 'active' : ''}`}
+          aria-pressed={showHeartbeats}
+          title="campus.status 是自动探测心跳，默认折叠"
+          onClick={() => {
+            setShowHeartbeats((current) => !current)
+            setPrefix('')
+            setPage(0)
+          }}
+        >
+          显示心跳
+        </button>
       </div>
 
       {notice ? <div className="notice" onClick={() => setNotice('')}>{notice}</div> : null}

@@ -432,9 +432,11 @@ function registerIpc(): void {
       const limit = Math.min(Math.max(1, Number(input.limit) || 100), 500)
       const offset = Math.max(0, Number(input.offset) || 0)
       const actionPrefix = String(input.actionPrefix ?? '').slice(0, 80)
-      return { limit, offset, actionPrefix }
+      const action = String(input.action ?? '').slice(0, 120)
+      const excludeHeartbeats = input.excludeHeartbeats !== false
+      return { limit, offset, actionPrefix, action: action || undefined, excludeHeartbeats }
     },
-    (query) => ({ items: store.listAuditLogs(query), total: store.countAuditLogs(query.actionPrefix) })
+    (query) => ({ items: store.listAuditLogs(query), total: store.countAuditLogs(query) })
   )
   registerHandler(IPC.backupList, noInput, () => backups.list())
   registerHandler(IPC.backupCreate, noInput, () => {
