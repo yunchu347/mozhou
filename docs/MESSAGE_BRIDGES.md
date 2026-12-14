@@ -71,6 +71,22 @@ interface ChatMessage {
 
 `messages` 旧表仍然保留，只镜像每个会话最后一条消息，供工作台摘要使用；完整历史在 `chat_messages`。
 
+## 两阶段游标提交与 at-least-once
+
+Telegram offset、Email UID、通用 JSONL 文件游标这类独立游标（存在 settings 表的 `bridge_kv:` 命名空间）统一走两阶段提交：
+
+1. 适配器 `sync()` 只读取旧游标并返回本轮快照；待推进的值放在 `BridgeSnapshot.cursorCommit = { key, value }` 里，**不直接写** `bridge_kv`。
+2. `MessageService.persist()` 先调用 `Store.applyBridgeSnapshot()`，在单个 SQLite 事务里写 `message_threads` / `chat_messages` / `message_sync_state`。
+3. 消息事务提交成功后，才通过 `store.setBridgeKv(key, value)` 提交适配器游标。顺序固定为「先消息落库，再 cursor」，失败则不推进。
+
+失败语义：
+
+- 消息写库抛错：整个快照事务回滚，`cursorCommit` 不执行，游标停在旧值，下一轮从同一窗口重读。
+- 游标写入失败：消息已落库；下一轮重读同一窗口，`chat_messages` 的 `INSERT OR IGNORE` 与适配器自身的稳定 message id 保证重复消息不会重复插入。
+- 进程在两步之间崩溃：同上，最多重复读取，不会丢消息。整体语义是 **at-least-once**（至少一次），不是 exactly-once。
+
+没有 `cursorCommit` 的适配器（QQ / 微信等只读桥）保持原行为，不写独立游标，不需要改动。
+
 ## QQ 适配器
 
 ### 模式
@@ -184,9 +200,9 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 ### 收发逻辑
 
 - **getMe**：取 bot `id`，据此判定发送方向——`from.id == bot id` 为 `out`，其余为 `in`。
-- **getUpdates**：带 `offset` 长轮询，一次最多 100 条；处理完把 `offset` 推进到 `max(update_id)+1` 并**持久化**（`store.setBridgeKv('telegram_bridge_offset', …)`，存在 settings 表的 `bridge_kv:` 命名空间，不混入 AppSettings）。
-- **offset 持久化**：不走 `message_sync_state`（那张表按 thread 建键，首轮零新消息会丢 offset），改用独立 KV，重启后从上次 offset 继续，避免重复消费/漏消息。
-- **Token 轮换**：KV 中同时保存 token 的 SHA-256 前 16 位指纹；指纹变化时清空 `cachedBotId` 与 `lastOffset` 并重写 KV，避免沿用旧 bot 的方向判定或从旧 offset 空转。
+- **getUpdates**：带 `offset` 长轮询，一次最多 100 条；处理完把 `offset` 推进到 `max(update_id)+1`，作为 `cursorCommit` 返回，消息落库成功后由 `MessageService` 写入 `bridge_kv:telegram_bridge_offset`（两阶段提交）。
+- **offset 持久化**：不走 `message_sync_state`（那张表按 thread 建键，首轮零新消息会丢 offset），改用独立 KV；适配器只读旧值、不直接写，重启后从上次已确认的 offset 继续，避免重复消费/漏消息。
+- **Token 轮换**：KV 中同时保存 token 的 SHA-256 前 16 位指纹；指纹变化时清空内存中的 `cachedBotId` 与 `lastOffset`，新值随本轮 `cursorCommit` 在消息落库后提交，避免沿用旧 bot 的方向判定或从旧 offset 空转。
 - **会话 id**：`telegram:private:<chatId>` / `telegram:group:<chatId>`（supergroup、channel 归到 group/channel 的 kind）。`chat.id` 是分会话键。
 - **kind 映射**：`photo→image`、`document→file`、`audio/voice→audio`、`video/animation→video`、`sticker→other`、`text/caption→text`。
 - **未读**：由 store 的既有线程判定承担——首轮 backfill 时线程尚不存在，不计未读；后续增量只把新出现的 `in` 消息计入未读。
@@ -223,7 +239,7 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 ### 收信逻辑
 
 - **只读**：`getMailboxLock('INBOX', { readOnly: true })`，不调用 `append` / `messageDelete` / `messageMove` / `messageFlagsAdd` 等写接口。
-- **UID 游标**：`bridge_kv` 的 `email_bridge_cursor` 保存 `uidValidity`、`lastUid`、`accountFingerprint`；`UIDVALIDITY` 或账号指纹变化时从最近 80 封重新回填。
+- **UID 游标**：`bridge_kv:email_bridge_cursor` 保存 `uidValidity`、`lastUid`、`accountFingerprint`；适配器在 `sync()` 里只返回 `cursorCommit`，消息落库成功后才由 `MessageService` 写入。`UIDVALIDITY` 或账号指纹变化时从最近 80 封重新回填。
 - **分页**：首次回填最多 80 封；增量按 UID 每页 50 封，单次最多 4 页，剩余邮件留给下一轮同步。
 - **会话 id**：普通邮件为 `email:private:<对方地址>`；解析失败等系统提示为 `email:system`。
 - **方向**：发件地址等于凭据账号则为 `out`，否则为 `in`；主题写在正文首行，正文截断到 6000 字符。
@@ -309,7 +325,7 @@ inbox/webhook-2026-12-11.jsonl
 - 文件末尾没有换行且 JSON 尚不完整：保留为 pending tail，不消费该行，下一轮追加后再解析。
 - 单轮达到 `INBOX_MAX_RECORDS_PER_FILE`：只消费到上限前的完整行，游标停在文件中间，下一轮从该位置继续。
 - 游标只保存文件位置，不含消息正文。
-- 已知残余风险（1.12.0 不复改）：游标先于 `MessageService` 落库保存，进程在 `sync()` 与 `persist()` 之间崩溃会丢本轮已读消息；彻底修复需要 ack 式两阶段游标，记录于 `REGRESSION-1.12.0.md`。
+- 两阶段提交（1.13 起）：本轮文件游标作为 `cursorCommit` 返回，`MessageService` 在消息事务成功后才写入 `bridge_kv`；崩溃或游标回退只会重读，`INSERT OR IGNORE` 保证不重复插入（at-least-once）。
 
 ### 状态展示
 
@@ -374,6 +390,7 @@ node scripts/check-bridges.mjs
 node scripts/check-telegram.mjs
 node scripts/check-inbox.mjs
 node scripts/check-email.mjs
+node scripts/check-cursor-ack.mjs
 ```
 
 输出：
@@ -384,6 +401,7 @@ node scripts/check-email.mjs
 - Telegram：无 token 时 `[skip]` 并 exit 0；有 token 时只做静态断言（适配器文件、设置键、注册处、offset 持久化、token 不外泄），不外呼真实 Telegram。
 - 通用 JSONL 收件箱：文件名规范、schema 校验、跨平台串号、重复 id、游标回退、超限文件、空文件/空目录、错误不泄露正文。
 - 邮件：静态断言 IMAP 只读锁、vault host=email、UID 游标、发送确认与参数校验；无 `MOZHOU_EMAIL_USER` / `MOZHOU_EMAIL_PASS` 时跳过真实 IMAP 连接并 exit 0。
+- 两阶段游标：桩 store 让 persist 抛错断言 cursor 不推进；真实 SQLite 验证成功后才推进、重复重放不重复消息、无 `cursorCommit` 的旧桥接保持原行为。
 
 完整应用自检：
 

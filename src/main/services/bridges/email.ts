@@ -29,7 +29,8 @@ import {
  * 设计边界：
  * - IMAP 只读：邮箱锁固定 `readOnly: true`，不写 flags、不删信、不移动邮件。
  * - 凭据只从 Windows DPAPI 凭据库读取（host=email），不进入 settings，不打印日志。
- * - UID 游标持久化在 bridge_kv 命名空间；UIDVALIDITY 变化时自动重置，避免串信。
+ * - UID 游标作为 `cursorCommit` 交给 MessageService，在消息落库成功后写入
+ *   bridge_kv 命名空间（两阶段 ack）；UIDVALIDITY 变化时自动重置，避免串信。
  * - SMTP 发送前必须由调用方显式传入 `confirmed: true`，否则抛 CONFIRM_REQUIRED。
  */
 
@@ -204,16 +205,6 @@ export class EmailBridge implements MessageBridge {
     return { uidValidity: '', lastUid: 0 }
   }
 
-  private saveCursor(cursor: EmailCursor): void {
-    try {
-      // 与通用 JSONL 桥接相同的残余风险：UID 游标先于 MessageService 落库保存，
-      // 两步之间崩溃会丢本轮邮件；ack 式提交需要改 MessageBridge 接口，1.12 不动。
-      this.context.store.setBridgeKv(CURSOR_KEY, cursor)
-    } catch {
-      // 游标持久化失败不能阻断收信。
-    }
-  }
-
   private async fetchPage(client: ImapFlow, startUid: number, endUid: number): Promise<Array<{ uid: number; source?: Buffer; internalDate?: Date | string }>> {
     const rows: Array<{ uid: number; source?: Buffer; internalDate?: Date | string }> = []
     for await (const message of client.fetch(
@@ -269,6 +260,7 @@ export class EmailBridge implements MessageBridge {
     const threads = new Map<string, MessageThread>()
     const messages: ChatMessage[] = []
     const cursors: MessageSyncCursor[] = []
+    let cursorCommit: { key: string; value: EmailCursor } | undefined
 
     try {
       await client.connect()
@@ -381,12 +373,15 @@ export class EmailBridge implements MessageBridge {
         this.lastMessage = messages.length
           ? `IMAP 只读同步完成：${messages.length} 封邮件，${threads.size} 个会话`
           : 'IMAP 连接正常，没有新邮件'
-        this.saveCursor({
-          uidValidity,
-          lastUid: Math.max(lastUid, cursor.lastUid),
-          lastSyncAt: syncedAt,
-          accountFingerprint: fingerprint
-        })
+        cursorCommit = {
+          key: CURSOR_KEY,
+          value: {
+            uidValidity,
+            lastUid: Math.max(lastUid, cursor.lastUid),
+            lastSyncAt: syncedAt,
+            accountFingerprint: fingerprint
+          }
+        }
         cursors.push({
           threadId: 'email:system',
           lastTs: Date.now(),
@@ -420,7 +415,8 @@ export class EmailBridge implements MessageBridge {
       message: this.lastMessage,
       threads: Array.from(threads.values()),
       messages,
-      cursors
+      cursors,
+      ...(cursorCommit ? { cursorCommit } : {})
     }
   }
 
