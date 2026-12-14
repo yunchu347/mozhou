@@ -47,6 +47,8 @@ export function setReducedMotion(on: boolean): void {
     // storage unavailable; the class below is what the components read
   }
   document.documentElement.classList.toggle('uim-rm', on)
+  if (on) stopClock()
+  else if (live.size > 0) startClock()
 }
 
 export function isReducedMotion(): boolean {
@@ -57,39 +59,67 @@ export function isReducedMotion(): boolean {
    DawnUI components register setInterval/setTimeout with no teardown. Timers created while an owner
    is active are remembered so the owner can be released in one call. */
 const timers = new Map<string, Set<number>>()
+const timerOwners = new Map<number, string>()
+const releasedOwners = new Set<string>()
 let currentOwner: string | null = null
 let installed = false
 
-function remember(id: number): void {
-  if (!currentOwner) return
-  let set = timers.get(currentOwner)
+function remember(id: number, owner: string): void {
+  if (releasedOwners.has(owner)) {
+    clearInterval(id)
+    clearTimeout(id)
+    return
+  }
+  let set = timers.get(owner)
   if (!set) {
     set = new Set()
-    timers.set(currentOwner, set)
+    timers.set(owner, set)
   }
   set.add(id)
+  timerOwners.set(id, owner)
+}
+
+type TimerHandlerLike = (...args: unknown[]) => unknown
+
+/** Timers scheduled from inside a tracked callback inherit that callback's owner, so async
+    continuations (the vendor `forever(async () => …)` loops) stay attributable to their mount. */
+function wrapHandler(handler: TimerHandler, owner: string | null): TimerHandler {
+  if (!owner || typeof handler !== 'function') return handler
+  return (...args: unknown[]) => {
+    if (releasedOwners.has(owner)) return
+    const previous = currentOwner
+    currentOwner = owner
+    try {
+      return (handler as TimerHandlerLike)(...args)
+    } finally {
+      currentOwner = previous
+    }
+  }
 }
 
 function installTimerRegistry(): void {
   if (installed) return
   installed = true
   const w = window as unknown as Record<string, unknown>
-  const nativeInterval = window.setInterval.bind(window)
-  const nativeTimeout = window.setTimeout.bind(window)
-  w.setInterval = (...args: unknown[]) => {
-    const id = (nativeInterval as (...a: unknown[]) => number)(...args)
-    remember(id)
+  const nativeInterval = window.setInterval.bind(window) as (...args: unknown[]) => number
+  const nativeTimeout = window.setTimeout.bind(window) as (...args: unknown[]) => number
+  w.setInterval = (handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    const owner = currentOwner
+    const id = nativeInterval(wrapHandler(handler, owner), timeout, ...args)
+    if (owner) remember(id, owner)
     return id
   }
-  w.setTimeout = (...args: unknown[]) => {
-    const id = (nativeTimeout as (...a: unknown[]) => number)(...args)
-    remember(id)
+  w.setTimeout = (handler: TimerHandler, timeout?: number, ...args: unknown[]) => {
+    const owner = currentOwner
+    const id = nativeTimeout(wrapHandler(handler, owner), timeout, ...args)
+    if (owner) remember(id, owner)
     return id
   }
 }
 
 export function withOwner<T>(owner: string, fn: () => T): T {
   installTimerRegistry()
+  releasedOwners.delete(owner)
   const previous = currentOwner
   currentOwner = owner
   try {
@@ -100,11 +130,13 @@ export function withOwner<T>(owner: string, fn: () => T): T {
 }
 
 export function releaseOwner(owner: string): void {
+  releasedOwners.add(owner)
   const ids = timers.get(owner)
   if (!ids) return
   for (const id of ids) {
     clearInterval(id)
     clearTimeout(id)
+    timerOwners.delete(id)
   }
   timers.delete(owner)
 }
@@ -116,13 +148,27 @@ export function trackedTimerCount(): number {
 }
 
 /* ---------- animation clock ----------
-   core.js runs the rAF callbacks of one set only. Mozhou shows many sets at once, so the clock is
-   replaced: UIM.active stays empty and every set that still has a mounted component is driven. */
+   The vendor core only collects ticks; this clock drives every set that still has a mounted
+   component. It stops itself as soon as the last mount releases, and never starts under
+   reduced motion. */
 const live = new Map<string, number>()
 let rafId = 0
 let started = false
+/** DawnUI components are designed for a 60 Hz stage; high-refresh displays must not multiply
+    their per-frame style/layout work by 5. rAF still paces the loop, ticks run at most 60/s. */
+const MIN_TICK_INTERVAL = 1000 / 60
+let lastTickAt = 0
 
 function frame(now: number): void {
+  rafId = 0
+  if (!started) return
+  if (live.size === 0 || isReducedMotion()) {
+    started = false
+    return
+  }
+  rafId = requestAnimationFrame(frame)
+  if (now - lastTickAt < MIN_TICK_INTERVAL - 0.5) return
+  lastTickAt = now
   if (!document.hidden) {
     const t = now / 1000
     for (const k of dawn.ticks) {
@@ -136,12 +182,12 @@ function frame(now: number): void {
       }
     }
   }
-  rafId = requestAnimationFrame(frame)
 }
 
 export function startClock(): void {
-  if (started) return
+  if (started || live.size === 0 || isReducedMotion()) return
   started = true
+  lastTickAt = 0
   dawn.UIM.active = null
   rafId = requestAnimationFrame(frame)
 }
@@ -149,19 +195,43 @@ export function startClock(): void {
 export function stopClock(): void {
   if (!started) return
   started = false
-  cancelAnimationFrame(rafId)
+  if (rafId) cancelAnimationFrame(rafId)
+  rafId = 0
 }
 
 export function retain(setId: string): void {
   live.set(setId, (live.get(setId) ?? 0) + 1)
+  startClock()
 }
 
 export function release(setId: string): void {
   const next = (live.get(setId) ?? 0) - 1
   if (next <= 0) live.delete(setId)
   else live.set(setId, next)
+  if (live.size === 0) stopClock()
 }
 
 export function liveSetIds(): string[] {
   return [...live.keys()]
+}
+
+/** Diagnostics used by the MotionLab header and the static DawnUI checks. */
+export function clockRunning(): boolean {
+  return started
+}
+
+export function trackedOwnerCount(): number {
+  return timers.size
+}
+
+/** Drop ticks retired by disposed component instances. The vendor never removes them, and the
+    clock scans this array every frame, so repeated scrolling must not grow it without bound. */
+export function pruneDeadTicks(): void {
+  if (dawn.ticks.length < 64) return
+  let dead = 0
+  for (const tick of dawn.ticks) if (tick.dead) dead += 1
+  if (dead < 32) return
+  for (let i = dawn.ticks.length - 1; i >= 0; i -= 1) {
+    if (dawn.ticks[i].dead) dawn.ticks.splice(i, 1)
+  }
 }

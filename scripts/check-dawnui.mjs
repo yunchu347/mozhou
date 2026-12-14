@@ -95,9 +95,58 @@ check(types.includes("| 'motion'"), "AppPage 缺少 'motion'")
 const sidebar = read('src/renderer/components/Sidebar.tsx')
 check(sidebar.includes("id: 'motion'"), '侧栏缺少动效组件库入口')
 
+/* ---------- runtime performance guards ---------- */
+const runtime = read('src/renderer/dawnui/runtime.ts')
+const motion = read('src/renderer/pages/MotionLabPage.tsx')
+const slot = read('src/renderer/dawnui/DawnSlot.tsx')
+const lab = read('src/renderer/dawnui/labMounts.ts')
+const mount = read('src/renderer/dawnui/mount.ts')
+const core = read('src/renderer/vendor/dawnui/core.js')
+const generatedCss = read('src/renderer/dawnui/dawnui.generated.css')
+
+/* Unmount must release: the mount handle drops its set reference, the lab pool disposes the
+   component, and leaving the page disposes every pool/slot mount and stops the clock. */
+check(/dispose\(\)\s*\{[\s\S]*?release\(set\.id\)/.test(mount), 'mount.dispose 未释放 set 引用')
+check(
+  /export function releaseLabMount[\s\S]*?entry\.mounted\?\.dispose\(\)[\s\S]*?entries\.delete\(key\)/.test(lab),
+  'releaseLabMount 未在离屏时 dispose 组件'
+)
+check(/disposeOnUnmount = true/.test(slot), 'DawnSlot 卸载时必须默认 dispose')
+check(
+  /return \(\) => \{[\s\S]*?disposeAllLabMounts\(\)[\s\S]*?disposeAllSlots\(\)[\s\S]*?stopClock\(\)/.test(motion),
+  '动效页卸载未执行 disposeAllLabMounts + disposeAllSlots + stopClock'
+)
+
+/* Concurrency cap stays in the 12–16 range and the pump enforces it. */
+const capMatch = lab.match(/MAX_LAB_MOUNTS\s*=\s*(\d+)/)
+const cap = capMatch ? Number(capMatch[1]) : 0
+check(cap >= 12 && cap <= 16, `并发挂载上限必须为 12–16，实际 ${cap || '缺失'}`)
+check(/while \(mountedCount\(\) < MAX_LAB_MOUNTS\)/.test(lab), '挂载泵未按 MAX_LAB_MOUNTS 限流')
+
+/* Hysteresis: mount closer than the release margin. */
+const mountMargin = Number((motion.match(/LAB_MOUNT_MARGIN\s*=\s*(\d+)/) || [])[1])
+const unmountMargin = Number((motion.match(/LAB_UNMOUNT_MARGIN\s*=\s*(\d+)/) || [])[1])
+check(mountMargin > 0 && unmountMargin > mountMargin, '可视区挂载/卸载未形成滞回')
+check(/VirtualDawnGrid/.test(motion) && /LAB_ROW_HEIGHT/.test(motion), '动效页未做网格虚拟化')
+check(/\.dz-root\s*\{[^}]*contain:\s*strict/.test(generatedCss), 'Dawn 根节点缺少 containment')
+check(/\.dz-tile-stage\s*\{[^}]*contain:\s*layout paint/.test(generatedCss), 'Dawn 舞台缺少 containment')
+
+/* No residual clock: empty live set stops rAF, retain restarts it, core.js no longer owns a loop. */
+check(/if \(live\.size === 0\) stopClock\(\)/.test(runtime), 'release 后 live 为空未 stopClock')
+check(/export function retain[\s\S]{0,200}?startClock\(\)/.test(runtime), 'retain 未重启时钟')
+check(/if \(live\.size === 0 \|\| isReducedMotion\(\)\) \{[\s\S]*?started = false/.test(runtime), 'frame 未在无挂载时自行停机')
+check(!/requestAnimationFrame\(function frame/.test(core), 'core.js 仍启动独立 rAF 循环')
+const bundleText = existsSync(bundlePath) ? readFileSync(bundlePath, 'utf8') : ''
+check(!/requestAnimationFrame\(function frame/.test(bundleText), 'bundle 仍含独立 rAF 循环')
+check(/timerOwners\.set/.test(runtime) && /timerOwners\.delete/.test(runtime), '计时器登记未覆盖异步续体/释放')
+
+/* Reduced motion never starts the animation clock. */
+check(/export function startClock\(\): void \{[\s\S]{0,240}?isReducedMotion\(\)\) return/.test(runtime), 'reduction 开启时仍可启动时钟')
+check(/if \(on\) stopClock\(\)[\s\S]{0,80}?else if \(live\.size > 0\) startClock\(\)/.test(runtime), '切换 reduction 未联动时钟')
+
 if (failures.length) {
   console.error('dawnui assertions FAILED:')
   for (const f of failures) console.error('  - ' + f)
   process.exit(1)
 }
-console.log(`dawnui ok: ${set07.length + 5} sources, 180 components, ${Object.keys(sources).length} sets, css isolated`)
+console.log(`dawnui ok: ${set07.length + 5} sources, 180 components, ${Object.keys(sources).length} sets, css isolated, runtime capped at ${cap}`)

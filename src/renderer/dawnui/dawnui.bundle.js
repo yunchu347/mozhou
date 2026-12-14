@@ -205,14 +205,10 @@ UIM.addSet = meta => {
   return (en, zh, dEn, dZh, build, how) => set.items.push({ en, zh, dEn, dZh, build, how });
 };
 
-/* rAF callbacks belong to the set being built and only run while that set is shown. */
+/* rAF callbacks belong to the set being built. The host runtime owns the clock: Mozhou's
+   runtime.ts drives every tick of every live set and stops the loop when none is mounted. */
 const ticks = [];
 const tick = fn => ticks.push({ fn, set: UIM.building });
-requestAnimationFrame(function frame(now) {
-  const t = now / 1000;
-  for (const k of ticks) if (k.set === UIM.active) k.fn(t);
-  requestAnimationFrame(frame);
-});
 
 // ---------- zoom viewer ----------
 /* The live component is moved into the viewer (so its animation keeps its state and

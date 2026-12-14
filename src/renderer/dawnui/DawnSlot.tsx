@@ -23,7 +23,7 @@ export function DawnSlot({
   index,
   interactive = false,
   cacheKey,
-  disposeOnUnmount = false,
+  disposeOnUnmount = true,
   className,
   zoom
 }: DawnSlotProps): JSX.Element {
