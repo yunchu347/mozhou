@@ -6,10 +6,7 @@ import { PORTAL_ENTRIES } from '../../shared/catalog'
 import { AppIcon } from '../icons'
 import { RollingNumber } from '../components/RollingNumber'
 import { DawnState } from '../components/DawnState'
-
-function displayCourseName(value: string): string {
-  return Array.from(value).join('').replace(/\{\{[^}]+\}\}/g, '').trim() || value
-}
+import { cleanCourseName as displayCourseName } from '../../shared/courseName'
 
 function statusLabel(task: AssignmentTask): string {
   switch (task.status) {
@@ -169,7 +166,7 @@ export function Dashboard({
                   <div className="today-course-row" key={`${entry.id}-${timetable?.currentWeek}`}>
                     <span className="today-course-time">{entry.startSection}-{entry.endSection} 节</span>
                     <span className="today-course-main">
-                      <strong>{entry.courseName}</strong>
+                      <strong>{displayCourseName(entry.courseName)}</strong>
                       <small>{entry.room || '教室待定'}{entry.teacher ? ` · ${entry.teacher}` : ''}</small>
                     </span>
                   </div>

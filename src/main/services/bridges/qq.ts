@@ -523,6 +523,7 @@ export class QqBridge implements MessageBridge {
   private active: 'onebot' | 'local' = 'local'
   private lastMessage = '未连接'
   private lastSyncAt?: string
+  private onebotError?: string
 
   constructor(private readonly context: BridgeContext) {
     this.onebot = new QqOneBotBridge(context)
@@ -536,13 +537,15 @@ export class QqBridge implements MessageBridge {
     try {
       return await this.runOneBot()
     } catch (error) {
-      this.lastMessage = `LLBot 不可用，回退本地索引：${error instanceof Error ? error.message : '未知错误'}`
+      this.onebotError = error instanceof Error ? error.message : '未知错误'
+      this.lastMessage = `LLBot 不可用，回退本地索引：${this.onebotError}`
       return this.runLocal()
     }
   }
 
   private async runOneBot(): Promise<BridgeSnapshot> {
     const snapshot = await this.onebot.sync()
+    this.onebotError = undefined
     this.active = 'onebot'
     this.lastSyncAt = new Date().toISOString()
     this.lastMessage = snapshot.message
@@ -568,6 +571,19 @@ export class QqBridge implements MessageBridge {
       return { ...status, adapter: 'QQ NT 本地索引' }
     }
     const [onebot, local] = await Promise.all([this.onebot.status(), this.local.status()])
+    if (onebot.online && this.onebotError) {
+      return {
+        ...onebot,
+        adapter: 'LLBot OneBot 11（自动，实时写入不可用）',
+        connection: 'degraded',
+        write: false,
+        message: local.online
+          ? `QQ 本地索引可用 / LLBot 实时写入不可用（${this.onebotError}）`
+          : `LLBot 实时写入不可用（${this.onebotError}）`,
+        threadCount: local.threadCount || onebot.threadCount,
+        messageCount: local.messageCount
+      }
+    }
     if (onebot.online) {
       return {
         ...onebot,
@@ -579,7 +595,10 @@ export class QqBridge implements MessageBridge {
     return {
       ...local,
       adapter: 'QQ NT 本地索引（自动回退）',
-      message: local.online ? `${local.message}；LLBot：${onebot.message}` : local.message
+      connection: local.connection === 'connected' ? 'degraded' : local.connection,
+      message: local.online
+        ? `QQ 本地索引可用 / LLBot 实时写入不可用（${onebot.message}）`
+        : local.message
     }
   }
 

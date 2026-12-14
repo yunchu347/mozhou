@@ -24,7 +24,9 @@ export function Sidebar({
       : page
   const pending = bootstrap?.tasks.filter((task) => task.status === 'awaiting-review' || task.status === 'detected' || task.status === 'collecting').length ?? 0
   const unread = bootstrap?.notifications.filter((item) => !item.read).length ?? 0
-  const messages = bootstrap?.messages.filter((item) => item.unread).length ?? 0
+  const messages = new Set(
+    (bootstrap?.messages ?? []).filter((item) => item.unread).map((item) => item.chat)
+  ).size
   const items: NavItem[] = [
     { id: 'dashboard', label: '总览', icon: 'home' },
     { id: 'portal', label: '校园入口', icon: 'apps' },
@@ -39,6 +41,7 @@ export function Sidebar({
     { id: 'notifications', label: '提醒中心', icon: 'alert', badge: unread },
     { id: 'motion', label: '动效组件库', icon: 'sparkle' },
     { id: 'audit', label: '操作记录', icon: 'beaker' },
+    { id: 'health', label: '数据健康', icon: 'shield' },
     { id: 'settings', label: '设置', icon: 'settings' }
   ]
 

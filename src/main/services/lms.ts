@@ -1,5 +1,6 @@
 import { BrowserWindow, session } from 'electron'
 import type { AssignmentTask, LmsCourse, LmsSyncResult, UserProfile } from '../../shared/types'
+import { cleanCourseName } from '../../shared/courseName'
 import { Store } from './database'
 import { isAllowedLmsNavigation, resolveLmsSubmitUrl } from './lmsEndpoint'
 import { logWarn } from './logger'
@@ -107,10 +108,6 @@ function activityListOf(payload: unknown): unknown[] | null {
   if (Array.isArray(root.activities)) return root.activities
   if (Array.isArray(root.data)) return root.data
   return null
-}
-
-function cleanCourseName(value: string): string {
-  return value.replace(/\{\{[^}]+\}\}/g, '').trim() || value
 }
 
 function mapCourses(payload: unknown): LmsCourse[] {

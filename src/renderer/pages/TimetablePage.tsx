@@ -3,6 +3,7 @@ import type { AppSettings, BootstrapPayload } from '../../shared/types'
 import type { TimetableSnapshot } from '../../shared/timetable'
 import { isWeekActive, parseSectionTimes, sectionLabel, weekDays, weekNumberFromStart } from '../../shared/timetable'
 import { buildTimetableCsv, buildTimetableIcs } from '../../shared/exporters'
+import { cleanCourseName } from '../../shared/courseName'
 import { AppIcon } from '../icons'
 import { DawnState } from '../components/DawnState'
 
@@ -179,14 +180,14 @@ export function TimetablePage({
             )))}
             {weekEntries.map((entry) => (
               <div
-                className={`timetable-entry ${colorForCourse(entry.courseName)}`}
+                className={`timetable-entry ${colorForCourse(cleanCourseName(entry.courseName))}`}
                 key={`${entry.id}-${selectedWeek}`}
                 style={{
                   gridRow: `${entry.startSection + 1} / span ${Math.max(1, entry.endSection - entry.startSection + 1)}`,
                   gridColumn: entry.dayOfWeek + 1
                 }}
               >
-                <strong>{entry.courseName}</strong>
+                <strong>{cleanCourseName(entry.courseName)}</strong>
                 <span>{entry.room || '教室待定'}</span>
                 {entry.teacher ? <small title={entry.teacher}>{entry.teacher}</small> : null}
               </div>

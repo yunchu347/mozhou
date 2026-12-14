@@ -29,6 +29,7 @@ import { NotificationsPage } from './pages/NotificationsPage'
 import { MotionLabPage } from './pages/MotionLabPage'
 import { SettingsPage } from './pages/SettingsPage'
 import { AuditPage } from './pages/AuditPage'
+import { HealthPage } from './pages/HealthPage'
 import { PdfReaderPage } from './pages/PdfReaderPage'
 import { WebWorkspace } from './pages/WebWorkspace'
 import { Onboarding } from './pages/Onboarding'
@@ -47,6 +48,7 @@ export default function App() {
   const [noticeKind, setNoticeKind] = useState<'info' | 'error'>('info')
   const [bootError, setBootError] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [settingsSection, setSettingsSection] = useState('')
   const noticeTimer = useRef<number | null>(null)
 
   /** One toast slot: auto-dismiss after 4s, and errors get the error style. */
@@ -102,8 +104,9 @@ export default function App() {
   }, [bootstrap?.settings.theme, bootstrap?.settings.accent])
 
   useEffect(() => {
+    if (page === 'settings' && settingsSection) return
     document.querySelector('.page-scroll')?.scrollTo({ top: 0 })
-  }, [page])
+  }, [page, settingsSection])
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
@@ -118,8 +121,14 @@ export default function App() {
 
   const navigate = (next: AppPage) => {
     setPage(next)
+    if (next !== 'settings') setSettingsSection('')
     if (next !== 'ehall-detail' && next !== 'ehall-apply') setSelectedService(null)
     if (next !== 'portal-system') setSelectedPortal(null)
+  }
+
+  const openSettings = (section = '') => {
+    setSettingsSection(section)
+    setPage('settings')
   }
 
   const openPortal = (entry: PortalEntry) => {
@@ -388,7 +397,7 @@ export default function App() {
                 <RecordsPage
                   bootstrap={bootstrap}
                   initialTab={recordsTab}
-                  onNavigateSettings={() => setPage('settings')}
+                  onNavigateSettings={() => navigate('settings')}
                   onOpenLibrary={() => openWorkspace({ url: 'https://findahmu.libsp.cn/', title: '图书馆 · 统一检索', fallbackUrl: 'https://tsdag.ahmu.edu.cn/' }, 'records')}
                   onSaveCredential={saveCredential}
                 />
@@ -396,7 +405,7 @@ export default function App() {
               {page === 'cnki' ? <CnkiPage bootstrap={bootstrap} onOpenWorkspace={(target) => openWorkspace(target, 'cnki')} /> : null}
               {page === 'pdf' ? <PdfReaderPage onError={(message) => showNotice(message, 'error')} /> : null}
               {page === 'campus' ? <CampusPage bootstrap={bootstrap} onReconnect={() => void reconnect()} reconnecting={reconnecting} /> : null}
-              {page === 'messages' ? <MessagesPage bootstrap={bootstrap} onOpenSettings={() => setPage('settings')} /> : null}
+              {page === 'messages' ? <MessagesPage bootstrap={bootstrap} onOpenSettings={() => openSettings('settings-message-bridges')} /> : null}
               {page === 'notifications' ? (
                 <NotificationsPage
                   bootstrap={bootstrap}
@@ -413,11 +422,13 @@ export default function App() {
                 />
               ) : null}
               {page === 'audit' ? <AuditPage /> : null}
+              {page === 'health' ? <HealthPage /> : null}
               {page === 'settings' ? (
                 <SettingsPage
                   bootstrap={bootstrap}
                   onSaveCredential={saveCredential}
                   onUpdateSettings={updateSettings}
+                  focusSection={settingsSection}
                 />
               ) : null}
             </div>

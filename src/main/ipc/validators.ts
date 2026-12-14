@@ -1,11 +1,19 @@
 import type { AppSettings, CredentialInput } from '../../shared/types'
 import type { EhallSubmitFile, EhallSubmitPayload } from '../../shared/formTypes'
 import type { ChatPlatform } from '../../shared/messaging'
+import type { CleanupTarget } from '../../shared/contracts'
 import { MozhouError } from '../services/errors'
 import { isAllowedLmsSubmitEndpoint } from '../services/lmsEndpoint'
 
 export function noInput(_value: unknown): undefined {
   return undefined
+}
+
+export function validateCleanupTarget(value: unknown): CleanupTarget {
+  if (value !== 'webview-cache' && value !== 'old-backups') {
+    throw new MozhouError('VALIDATION_FAILED', '清理目标不合法')
+  }
+  return value
 }
 
 export function asString(value: unknown, field: string, options: { min?: number; max?: number } = {}): string {

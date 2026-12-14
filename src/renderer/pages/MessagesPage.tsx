@@ -259,6 +259,7 @@ export function MessagesPage({
   }, [threads, filter, query])
 
   const unreadTotal = threads.reduce((sum, thread) => sum + thread.unreadCount, 0)
+  const unreadThreads = threads.filter((thread) => thread.unreadCount > 0).length
   const selected: MessageThreadView | null =
     threads.find((thread) => thread.id === selectedId) ??
     (history?.thread ? { ...history.thread, messageCount: history.messages.length } : null)
@@ -283,7 +284,8 @@ export function MessagesPage({
         : `当前 ${platformLabel(selected.platform)} 桥接未就绪（未配置或离线），无法发送`
     : ''
   const activeStatuses = statuses.filter((status) => !status.planned)
-  const onlineCount = activeStatuses.filter((status) => status.online).length
+  const onlineCount = activeStatuses.filter((status) => status.connection === 'connected').length
+  const partialCount = activeStatuses.filter((status) => status.connection === 'degraded').length
   const plannedCount = statuses.filter((status) => status.planned).length
 
   let lastDay = ''
@@ -300,7 +302,9 @@ export function MessagesPage({
           </div>
         </div>
         <div className="header-actions">
-          <span className={`pill ${unreadTotal ? 'crimson' : 'jade'}`}>{unreadTotal} 条未读</span>
+          <span className={`pill ${unreadTotal ? 'crimson' : 'jade'}`}>
+            {unreadTotal} 条未读消息 · {unreadThreads} 个未读会话
+          </span>
           <button className="btn btn-mini" onClick={() => void syncNow()} disabled={syncing}>
             <AppIcon name="sync" /> {syncing ? '同步中' : '立即同步'}
           </button>
@@ -313,7 +317,10 @@ export function MessagesPage({
       <div className="bridge-strip">
         <div className="bridge-strip-head">
           <span className="bridge-strip-title">桥接状态</span>
-          <span className="bridge-strip-note">{onlineCount} 个在线 · {activeStatuses.length} 个已接 · {plannedCount} 个预留</span>
+          <span className="bridge-strip-note">
+            {onlineCount} 个在线 · {partialCount ? `${partialCount} 个部分可用 · ` : ''}
+            {activeStatuses.length} 个已接 · {plannedCount} 个预留
+          </span>
         </div>
         <div className="bridge-chips">
           {activeStatuses.map((status) => (

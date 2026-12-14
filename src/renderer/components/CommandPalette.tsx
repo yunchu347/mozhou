@@ -145,6 +145,7 @@ export function CommandPalette({
       ['timetable', '课表'],
       ['records', '学业档案'],
       ['pdf', 'PDF 阅读'],
+      ['health', '数据健康'],
       ['dashboard', '工作台'],
       ['notifications', '通知中心']
     ] as Array<[AppPage, string]>) {

@@ -97,6 +97,7 @@ try {
     'node:path': { join },
     'node:fs': { mkdirSync },
     '../../shared/auditRedaction': loadModule('src/shared/auditRedaction.ts'),
+    '../../shared/courseName': { cleanCourseName: (value) => String(value).replace(/\{\{[^}]+\}\}/g, '').trim() || String(value) },
     './logger': { logWarn: () => {} }
   })
   store = new dbModule.Store()

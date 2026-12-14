@@ -51,6 +51,7 @@ export const IPC = {
   auditList: 'audit:list',
   appDiagnostics: 'app:diagnostics',
   appExportDiagnostics: 'app:export-diagnostics',
+  appCleanup: 'app:cleanup',
   backupList: 'backup:list',
   backupCreate: 'backup:create',
   backupRestore: 'backup:restore',
@@ -163,6 +164,36 @@ export interface BackupInfo {
   createdAt: string
 }
 
+export type CleanupTarget = 'webview-cache' | 'old-backups'
+
+export interface CleanupResult {
+  target: CleanupTarget
+  removed: number
+  freedBytes: number
+  message: string
+}
+
+export interface DiagnosticsAuditStats {
+  total: number
+  heartbeats: number
+  heartbeatRatio: number
+}
+
+export interface DiagnosticsDiskUsage {
+  databaseBytes: number
+  walBytes: number
+  logBytes: number
+  backupBytes: number
+  webviewCacheBytes: number
+  totalBytes: number
+}
+
+export interface DiagnosticsBridgeCursor {
+  platform: ChatPlatform
+  threads: number
+  lastSyncAt?: string
+}
+
 export interface DiagnosticsSnapshot {
   version: string
   platform: string
@@ -179,6 +210,10 @@ export interface DiagnosticsSnapshot {
   worker: WorkerStats
   llbot: LlbotStatus
   hardware: HardwareInfo
+  backups: { count: number; bytes: number }
+  audit: DiagnosticsAuditStats
+  disk: DiagnosticsDiskUsage
+  bridgeCursors: DiagnosticsBridgeCursor[]
 }
 
 export type AppResult<T> =
@@ -295,6 +330,7 @@ export interface AppApi {
   listAuditLogs: (query: AuditLogQuery) => Promise<AuditPage>
   getDiagnostics: () => Promise<DiagnosticsSnapshot>
   exportDiagnostics: () => Promise<{ path: string }>
+  cleanup: (target: CleanupTarget) => Promise<CleanupResult>
   listBackups: () => Promise<BackupInfo[]>
   createBackup: () => Promise<BackupInfo>
   restoreBackup: (path: string) => Promise<boolean>

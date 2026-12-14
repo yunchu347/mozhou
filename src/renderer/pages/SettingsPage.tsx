@@ -9,11 +9,13 @@ import { AppIcon } from '../icons'
 export function SettingsPage({
   bootstrap,
   onSaveCredential,
-  onUpdateSettings
+  onUpdateSettings,
+  focusSection
 }: {
   bootstrap: BootstrapPayload
   onSaveCredential: (host: string, username: string, password: string) => Promise<CredentialStatus>
   onUpdateSettings: (patch: Partial<AppSettings>) => Promise<void>
+  focusSection?: string
 }) {
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -272,19 +274,51 @@ export function SettingsPage({
 
   // Free-text / numeric fields commit on blur with a short debounce, not on
   // every keystroke: typing a path used to write the DB and an audit row per
-  // character.
-  const debouncedPatch = useRef<number | null>(null)
+  // character. Timers are per key so editing two fields in a row cannot
+  // cancel the first write, and leaving the page flushes whatever is pending.
+  const debouncedPatchTimers = useRef(new Map<keyof AppSettings, number>())
+  const pendingPatches = useRef(new Map<keyof AppSettings, AppSettings[keyof AppSettings]>())
+  const updateSettingsRef = useRef(onUpdateSettings)
+  updateSettingsRef.current = onUpdateSettings
+
+  const flushPatch = (key: keyof AppSettings) => {
+    const timer = debouncedPatchTimers.current.get(key)
+    if (timer !== undefined) {
+      window.clearTimeout(timer)
+      debouncedPatchTimers.current.delete(key)
+    }
+    if (!pendingPatches.current.has(key)) return
+    const value = pendingPatches.current.get(key)
+    pendingPatches.current.delete(key)
+    void updateSettingsRef.current({ [key]: value } as Partial<AppSettings>).catch((error) => {
+      setSaved(error instanceof Error ? error.message : String(error))
+    })
+  }
+
+  const flushPendingPatches = () => {
+    for (const key of Array.from(pendingPatches.current.keys())) flushPatch(key)
+  }
+
   const schedulePatch = (key: keyof AppSettings, value: AppSettings[keyof AppSettings]) => {
     setSettings((current) => ({ ...current, [key]: value }))
-    if (debouncedPatch.current) window.clearTimeout(debouncedPatch.current)
-    debouncedPatch.current = window.setTimeout(() => {
-      void patch(key, value)
-    }, 400)
+    pendingPatches.current.set(key, value)
+    const existing = debouncedPatchTimers.current.get(key)
+    if (existing !== undefined) window.clearTimeout(existing)
+    const timer = window.setTimeout(() => flushPatch(key), 400)
+    debouncedPatchTimers.current.set(key, timer)
   }
 
   useEffect(() => () => {
-    if (debouncedPatch.current) window.clearTimeout(debouncedPatch.current)
+    flushPendingPatches()
   }, [])
+
+  useEffect(() => {
+    if (!focusSection) return
+    const timer = window.setTimeout(() => {
+      document.getElementById(focusSection)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+    }, 80)
+    return () => window.clearTimeout(timer)
+  }, [focusSection])
 
   const testBridge = async () => {
     setBridge({ ok: false, url: settings.qqBridgeUrl, message: '检测中…', checkedAt: new Date().toISOString() })
@@ -748,7 +782,7 @@ export function SettingsPage({
           </div>
         </div>
 
-        <div className="card card-pad">
+        <div className="card card-pad" id="settings-message-bridges" style={{ scrollMarginTop: 16 }}>
           <div className="card-head">
             <div>
               <div className="card-title">消息桥接</div>
@@ -792,9 +826,13 @@ export function SettingsPage({
             <div className="bridge-settings-list">
               {bridgeStatuses.filter((status) => !status.planned).map((status) => (
                 <div className="bridge-settings-row" key={status.platform}>
-                  <span className={`bridge-dot ${status.online ? 'online' : status.connection === 'error' ? 'error' : ''}`} />
-                  <span><strong>{status.name}</strong><small>{status.adapter} · {status.threadCount} 会话 / {status.messageCount} 条</small></span>
-                  <span className={`pill ${status.online ? 'jade' : status.connection === 'error' ? 'crimson' : 'gold'}`}>{status.connection === 'connected' ? '在线' : status.connection === 'degraded' ? '部分' : status.connection === 'configured' ? '待数据' : status.connection === 'not-configured' ? '未配置' : status.connection === 'error' ? '错误' : '离线'}</span>
+                  <span className={`bridge-dot ${status.connection === 'connected' ? 'online' : status.connection === 'error' ? 'error' : ''}`} />
+                  <span>
+                    <strong>{status.name}</strong>
+                    <small>{status.adapter} · {status.threadCount} 会话 / {status.messageCount} 条</small>
+                    <small className="bridge-settings-message">{status.message}</small>
+                  </span>
+                  <span className={`pill ${status.connection === 'connected' ? 'jade' : status.connection === 'error' ? 'crimson' : 'gold'}`}>{status.connection === 'connected' ? '在线' : status.connection === 'degraded' ? '部分' : status.connection === 'configured' ? '待数据' : status.connection === 'not-configured' ? '未配置' : status.connection === 'error' ? '错误' : '离线'}</span>
                 </div>
               ))}
             </div>
