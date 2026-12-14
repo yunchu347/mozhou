@@ -201,6 +201,33 @@ check(
 )
 check('maxRecords 续读后游标到文件末尾', limitSecond.cursor.lineCount === 3, `lineCount=${limitSecond.cursor.lineCount}`)
 
+// 坏行不能被 record_limit 的游标推进吞掉：首行是两条批量记录，坏行夹在中间，
+// 末行好行触发第三条第上限命中。首轮游标只能停在坏行之前，下一轮必须重试坏行。
+const limitBadFile = join(tempDir(), 'feishu-limit-bad.jsonl')
+writeJsonl(limitBadFile, [
+  JSON.stringify([
+    { ...base, id: 'lb-1' },
+    { ...base, id: 'lb-2' }
+  ]),
+  '{broken json after good lines',
+  { ...base, id: 'lb-3' }
+])
+const limitBadFirst = inbox.readInboxFile(limitBadFile, 'feishu', undefined, { maxRecords: 2 })
+check(
+  '好行/坏行/好行 + maxRecords=2：坏行不被消费',
+  limitBadFirst.records.length === 2 &&
+    limitBadFirst.cursor.lineCount === 1 &&
+    limitBadFirst.issues.some((issue) => issue.code === 'invalid_json'),
+  `records=${limitBadFirst.records.length}, lineCount=${limitBadFirst.cursor.lineCount}`
+)
+const limitBadSecond = inbox.readInboxFile(limitBadFile, 'feishu', limitBadFirst.cursor, { maxRecords: 2 })
+check(
+  '好行/坏行/好行 + maxRecords=2：下一轮重试坏行并补读后续好行',
+  limitBadSecond.issues.some((issue) => issue.code === 'invalid_json') &&
+    limitBadSecond.records.some((record) => record.messageId === 'lb-3'),
+  `records=${limitBadSecond.records.length}, issues=${limitBadSecond.issues.map((issue) => issue.code).join(',')}`
+)
+
 // 一行是数组（批量消息）时，上限命中后也要从行内下一条候选继续。
 const batchFile = join(tempDir(), 'feishu-batch.jsonl')
 writeJsonl(batchFile, [

@@ -110,17 +110,29 @@ function activityListOf(payload: unknown): unknown[] | null {
   return null
 }
 
-function mapCourses(payload: unknown): LmsCourse[] {
+interface MappedCourses {
+  courses: LmsCourse[]
+  invalid: number
+}
+
+function mapCourses(payload: unknown): MappedCourses {
   const root = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
   const raw = asArray(root.courses ?? root.data ?? root.items ?? payload)
   const courses: LmsCourse[] = []
+  let invalid = 0
   for (const item of raw) {
-    if (!item || typeof item !== 'object') continue
+    if (!item || typeof item !== 'object') {
+      invalid += 1
+      continue
+    }
     const row = item as Record<string, unknown>
     const id = Number(pick(row, ['id', 'course_id', 'courseId'], 0))
     const rawName = String(pick(row, ['name', 'title', 'course_name', 'courseName'], '') ?? '').trim()
     const name = cleanCourseName(rawName)
-    if (!id || !name) continue
+    if (!Number.isFinite(id) || id <= 0 || !name) {
+      invalid += 1
+      continue
+    }
     const teacherRaw = pick(row, ['teacher_name', 'teacherName', 'teacher', 'teachers'], '')
     const teacher = Array.isArray(teacherRaw)
       ? teacherRaw.map((item) => String(item)).filter(Boolean).join('、')
@@ -135,7 +147,7 @@ function mapCourses(payload: unknown): LmsCourse[] {
       color: ['jade', 'gold', 'crimson', 'moss', 'stone'][courses.length % 5]
     })
   }
-  return courses
+  return { courses, invalid }
 }
 
 function isSubmitted(activity: Record<string, unknown>): boolean {
@@ -145,12 +157,16 @@ function isSubmitted(activity: Record<string, unknown>): boolean {
   )
 }
 
-function mapTasks(course: LmsCourse, activitiesPayload: unknown): AssignmentTask[] {
+function mapTasks(course: LmsCourse, activitiesPayload: unknown): { tasks: AssignmentTask[]; invalid: number } {
   const root = (activitiesPayload && typeof activitiesPayload === 'object' ? activitiesPayload : {}) as Record<string, unknown>
   const activities = asArray(root.activities ?? root.data ?? activitiesPayload)
   const tasks: AssignmentTask[] = []
+  let invalid = 0
   for (const item of activities) {
-    if (!item || typeof item !== 'object') continue
+    if (!item || typeof item !== 'object') {
+      invalid += 1
+      continue
+    }
     const activity = item as Record<string, unknown>
     const type = String(pick(activity, ['type', 'activity_type', 'activityType'], '') ?? '').toLowerCase()
     if (!['homework', 'exam', 'file_upload', 'file-upload', 'essay'].includes(type)) continue
@@ -160,6 +176,10 @@ function mapTasks(course: LmsCourse, activitiesPayload: unknown): AssignmentTask
     const dueAt = parseDate(pick(activity, ['end_time', 'endTime', 'due_at', 'dueAt', 'deadline']))
     if (dueAt && Date.parse(dueAt) < Date.now()) continue
     const activityId = Number(pick(activity, ['id', 'activity_id', 'activityId'], 0))
+    if (!Number.isFinite(activityId) || activityId <= 0) {
+      invalid += 1
+      continue
+    }
     const title = String(pick(activity, ['title', 'name'], '未命名作业') ?? '未命名作业')
     // 题干：列表里通常带一段描述/要求，抓下来给草稿当输入；没有就留空。
     const briefRaw = pick(activity, ['description', 'content', 'requirement', 'requirement_text', 'instruction', 'summary'], '')
@@ -183,7 +203,7 @@ function mapTasks(course: LmsCourse, activitiesPayload: unknown): AssignmentTask
       url: typeof urlRaw === 'string' && urlRaw ? urlRaw : undefined
     })
   }
-  return tasks
+  return { tasks, invalid }
 }
 
 export class LmsService {
@@ -262,7 +282,8 @@ export class LmsService {
         message
       }
     }
-    const courses = mapCourses(coursesResponse.body)
+    const mappedCourses = mapCourses(coursesResponse.body)
+    const courses = mappedCourses.courses
     if (!courses.length) {
       const message = 'LMS 课程列表为空或格式无法识别，本轮同步不完整'
       return {
@@ -275,6 +296,9 @@ export class LmsService {
         errors: [message],
         message
       }
+    }
+    if (mappedCourses.invalid > 0) {
+      errors.push(`LMS 课程列表有 ${mappedCourses.invalid} 门课程格式无效（缺少有效 id 或名称），本轮同步不完整`)
     }
     this.cachedCourses = courses
     this.store.saveCourses(courses)
@@ -308,7 +332,11 @@ export class LmsService {
         body = response.body
         this.activityCache.set(course.id, { at: Date.now(), body })
       }
-      const candidates = mapTasks(course, body)
+      const mappedTasks = mapTasks(course, body)
+      if (mappedTasks.invalid > 0) {
+        errors.push(`课程「${course.name}」有 ${mappedTasks.invalid} 条活动缺少有效 id，本轮同步不完整`)
+      }
+      const candidates = mappedTasks.tasks
       const checked = await mapLimit(candidates, 8, async (task) => {
         const detail = await getJsonRetry(`/api/activities/${task.activityId}`)
         if (detail.status !== 200) {

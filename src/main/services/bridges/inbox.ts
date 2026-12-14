@@ -649,11 +649,13 @@ export function readInboxFile(
     consumedLines = index + 1
   }
 
-  const consumed = recordLimitHit
-    ? consumedLines
-    : pendingTail
-      ? Math.min(lastGoodLine, Math.max(0, lines.length - 1))
-      : lastGoodLine
+  // recordLimitHit 时同样只能消费到 lastGoodLine：consumedLines 会把本轮因
+  // 记录上限而中断前扫过的坏行也算成「已消费」，导致「好行+坏行+好行」在
+  // 达到 maxRecords 后永久跳过坏行。回退到最后连续成功行重读，重复记录由
+  // messageId 去重兜底。
+  const consumed = pendingTail
+    ? Math.min(lastGoodLine, Math.max(0, lines.length - 1))
+    : lastGoodLine
   for (const issue of issues) {
     if (issue.code !== 'record_limit' && issue.line > consumed) issue.retry = true
   }
@@ -662,7 +664,14 @@ export function readInboxFile(
     file,
     records,
     issues,
-    cursor: computeCursor(lines, consumed, endsWithNewline, bomBytes, stat, recordLimitHit ? pendingItemIndex : 0),
+    cursor: computeCursor(
+      lines,
+      consumed,
+      endsWithNewline,
+      bomBytes,
+      stat,
+      recordLimitHit && consumed === consumedLines ? pendingItemIndex : 0
+    ),
     empty,
     pendingTail
   }

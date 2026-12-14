@@ -185,9 +185,70 @@ const future = new Date(Date.now() + 86_400_000).toISOString()
     },
     () => service.sync({ force: true })
   )
-  check(
+check(
     '完整同步：complete=true 且解析出任务',
     result.complete === true && result.tasks.length === 1 && (result.errors?.length ?? 0) === 0
+  )
+}
+
+{
+  // activityId=0 / 缺失 id 的作业活动不得生成 lms-<course>-0，且本轮必须标记不完整。
+  const service = makeService()
+  const result = await withFetch(
+    async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/my-courses')) return json({ data: [{ id: 1, name: '测试课程' }] })
+      if (url.endsWith('/api/courses/1/activities')) {
+        return json({
+          activities: [
+            { id: 0, type: 'homework', title: '零 id 作业', end_time: future },
+            { type: 'homework', title: '缺 id 作业', end_time: future },
+            { id: 100, type: 'homework', title: '正常作业', end_time: future }
+          ]
+        })
+      }
+      return json({ is_submitted: false })
+    },
+    () => service.sync({ force: true })
+  )
+  check(
+    '活动 id<=0：不落任务、统计 invalid 且 complete=false',
+    result.tasks.length === 1 &&
+      result.tasks.every((task) => task.activityId > 0) &&
+      result.complete === false &&
+      (result.errors ?? []).some((item) => /2 条活动缺少有效 id/.test(item)),
+    `tasks=${result.tasks.length}, complete=${result.complete}, errors=${(result.errors ?? []).join('|')}`
+  )
+}
+
+{
+  // 课程行缺 id / 缺名称时 mapCourses 以前静默跳过且 complete 仍为 true；
+  // 现在必须统计无效课程并让本轮同步不完整。
+  const service = makeService()
+  const result = await withFetch(
+    async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/my-courses')) {
+        return json({
+          data: [
+            { id: 1, name: '正常课程' },
+            { id: 0, name: '零 id 课程' },
+            { id: 2, name: '   ' },
+            'not-an-object'
+          ]
+        })
+      }
+      return json({ activities: [] })
+    },
+    () => service.sync({ force: true })
+  )
+  check(
+    '课程畸形行：跳过但统计 invalid、complete=false',
+    result.courses.length === 1 &&
+      result.courses[0]?.id === 1 &&
+      result.complete === false &&
+      (result.errors ?? []).some((item) => /3 门课程格式无效/.test(item)),
+    `courses=${result.courses.length}, complete=${result.complete}, errors=${(result.errors ?? []).join('|')}`
   )
 }
 
