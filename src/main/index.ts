@@ -509,7 +509,20 @@ function registerIpc(): void {
     return info
   }, { timeoutMs: 60_000 })
   registerHandler(IPC.backupRestore, (raw) => asString(raw, '备份路径', { min: 1, max: 2_000 }), async (path) => {
-    await backups.restore(path)
+    try {
+      await backups.restore(path)
+    } catch (error) {
+      // restore() 会尽力回滚并 reopen；如果仍处于关闭状态，只能重启进程，
+      // 不能让应用留在 store closed 的坏状态里。
+      logWarn('backup', '恢复备份失败', error)
+      if (!store.isOpen()) {
+        setTimeout(() => {
+          app.relaunch()
+          app.exit(1)
+        }, 400)
+      }
+      throw error
+    }
     setTimeout(() => {
       app.relaunch()
       app.exit(0)
@@ -707,6 +720,8 @@ app.whenReady().then(async () => {
   // 设置对象只暴露模型 Key 是否已保存，明文只从 DPAPI 凭据库读。
   store = new Store(() => vault.status('llm').saved)
   migrateLegacyLlmApiKey()
+  // 清理不再只挂在消息同步后：启动即跑一次，之后每 6 小时一次。
+  store.startHousekeeping()
   pdfText = new PdfTextService(store)
   backups = new BackupService(store, {
     quiesce: () => {
@@ -715,6 +730,8 @@ app.whenReady().then(async () => {
       messages?.stop()
     }
   })
+  // 备份上限 7：启动先收敛历史遗留的旧快照；非标准备份只提示不删除。
+  backups.prune(7)
   notifier = new Notifier(store)
   hardware = new HardwareService()
   captcha = new CaptchaService(() => store.getSettings())
