@@ -66,15 +66,39 @@ foreach ($process in @(Get-Process -Name $appName -ErrorAction SilentlyContinue)
 if ($stopped.Count) { Write-Host "stopped: $($stopped -join ', ')" }
 Start-Sleep -Seconds 2
 
-# Back up user data before any schema migration.
+# Back up user data before any schema migration. VACUUM INTO produces one
+# consistent snapshot (including committed WAL content) and is verified with
+# PRAGMA integrity_check; fall back to a db+wal+shm copy only if that fails.
 if (Test-Path $userDb) {
-  Write-Step "Backup user database"
+  Write-Step "Backup user database (consistent snapshot)"
   $backupDir = Join-Path $userDataDir "data\backups"
   New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
   $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
   $backup = Join-Path $backupDir "mozhou-$stamp.db"
-  Copy-Item -LiteralPath $userDb -Destination $backup -Force
+  $backupTool = Join-Path $root "scripts\backup-db.mjs"
+  & node $backupTool $userDb $backup
+  if ($LASTEXITCODE -ne 0) {
+    Write-Warning "VACUUM INTO failed; falling back to db+wal+shm copy"
+    Copy-Item -LiteralPath $userDb -Destination $backup -Force
+    foreach ($suffix in @("-wal", "-shm")) {
+      $sidecar = "$userDb$suffix"
+      if (Test-Path -LiteralPath $sidecar) {
+        Copy-Item -LiteralPath $sidecar -Destination "$backup$suffix" -Force
+      }
+    }
+    & node $backupTool --verify $backup
+    if ($LASTEXITCODE -ne 0) { Fail "backup integrity_check failed: $backup" }
+  }
   Write-Host "backup: $backup"
+  # Keep backup folder bounded at 7 standard snapshots; never touch files such
+  # as cua-rollback-*.db that were not created by the standard backup flow.
+  $standardBackups = @(Get-ChildItem -LiteralPath $backupDir -File -Filter "mozhou-*.db" -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^mozhou-\d{8}-\d{6}(-\d{2})?\.db$' } |
+    Sort-Object LastWriteTime -Descending)
+  $standardBackups | Select-Object -Skip 7 | ForEach-Object {
+    Remove-Item -LiteralPath $_.FullName -Force
+    Write-Host "pruned old backup: $($_.Name)"
+  }
 }
 
 Write-Step "Typecheck"

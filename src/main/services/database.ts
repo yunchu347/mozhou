@@ -128,6 +128,25 @@ const DEFAULT_SETTINGS: AppSettings = {
  */
 const AUDIT_HEARTBEAT_PREFIXES = ['campus.status'] as const
 
+/**
+ * 1.13 起的 schema 版本基线。迁移只允许做可重复执行的非破坏性变更；
+ * 旧库的 user_version=0 也走同一条基线迁移，完成后写入 schema_migrations。
+ */
+const SCHEMA_MIGRATIONS: ReadonlyArray<{ version: number; name: string }> = [
+  { version: 1, name: '1.13.0' }
+]
+const SCHEMA_VERSION = SCHEMA_MIGRATIONS[SCHEMA_MIGRATIONS.length - 1]?.version ?? 0
+
+/** 单行任务 JSON 损坏时只丢该字段，不能让整页任务列表失败。 */
+function safeJsonParse<T>(raw: string, fallback: T, field: string): T {
+  try {
+    return JSON.parse(raw) as T
+  } catch (error) {
+    logWarn('database', `任务字段 JSON 损坏，已按空值处理：${field}`, error)
+    return fallback
+  }
+}
+
 /** PDF 索引中一份文档的持久化状态。 */
 export interface PdfDocumentRecord {
   path: string
@@ -150,23 +169,20 @@ export interface PdfPageSearchRow {
 }
 
 export class Store {
-  private readonly db: DatabaseInstance
+  private db: DatabaseInstance
   private readonly dbPath: string
   private ftsReady = false
   private pdfFtsReady = false
+  private closed = false
+  private housekeepingTimer: ReturnType<typeof setInterval> | null = null
 
   constructor() {
     const dir = join(app.getPath('userData'), 'data')
     mkdirSync(dir, { recursive: true })
     this.dbPath = join(dir, 'mozhou.db')
     this.db = new DatabaseSync(this.dbPath)
+    this.applyPragmas()
     this.db.exec(`
-      PRAGMA journal_mode = WAL;
-      PRAGMA synchronous = NORMAL;
-      PRAGMA cache_size = -64000;
-      PRAGMA temp_store = MEMORY;
-      PRAGMA mmap_size = 268435456;
-      PRAGMA busy_timeout = 5000;
       CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS tasks (
         id TEXT PRIMARY KEY, course_id INTEGER, course_name TEXT, activity_id INTEGER,
@@ -274,9 +290,66 @@ export class Store {
         payload TEXT NOT NULL,
         fetched_at TEXT NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      );
     `)
     this.migrate()
     this.seed()
+  }
+
+  private applyPragmas(): void {
+    this.db.exec(`
+      PRAGMA journal_mode = WAL;
+      PRAGMA synchronous = NORMAL;
+      PRAGMA cache_size = -64000;
+      PRAGMA temp_store = MEMORY;
+      PRAGMA mmap_size = 268435456;
+      PRAGMA busy_timeout = 5000;
+    `)
+  }
+
+  /** 恢复备份失败时会先 close() 再走这里，保证同一个 Store 实例可继续服务。 */
+  reopen(): void {
+    if (!this.closed) return
+    this.db = new DatabaseSync(this.dbPath)
+    this.applyPragmas()
+    // 恢复的旧备份可能来自 1.13 之前：先补版本表，再走完整 migrate
+    //（其余业务表由各自 CREATE TABLE IF NOT EXISTS 补齐）。
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at TEXT NOT NULL
+      );
+    `)
+    // 恢复的旧备份可能缺少 1.13 的列/索引；先在进程内补齐，避免重启前
+    // 的 IPC 查询撞上旧 schema。
+    this.migrate()
+    this.closed = false
+  }
+
+  isOpen(): boolean {
+    return !this.closed
+  }
+
+  /**
+   * 启动即跑一次清理，并定期执行；不再只依赖消息同步后的 pruneAll()。
+   * 默认 6 小时一次，定时器不阻止进程退出。
+   */
+  startHousekeeping(intervalMs = 6 * 60 * 60 * 1000): void {
+    this.stopHousekeeping()
+    this.pruneAll()
+    this.housekeepingTimer = setInterval(() => this.pruneAll(), Math.max(60_000, intervalMs))
+    this.housekeepingTimer.unref?.()
+  }
+
+  stopHousekeeping(): void {
+    if (!this.housekeepingTimer) return
+    clearInterval(this.housekeepingTimer)
+    this.housekeepingTimer = null
   }
 
   private migrate(): void {
@@ -298,6 +371,58 @@ export class Store {
     }
     this.migrateSearchIndex()
     this.migratePdfSearchIndex()
+    this.migrateSchemaVersion()
+  }
+
+  private migrateSchemaVersion(): void {
+    const row = this.db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
+    let current = Number(row?.user_version ?? 0)
+    if (!Number.isFinite(current) || current < 0) current = 0
+    for (const migration of SCHEMA_MIGRATIONS) {
+      if (migration.version <= current) {
+        // 旧库可能已把 user_version 写高但丢了记录行；补一条幂等记录。
+        this.db
+          .prepare('INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+          .run(migration.version, migration.name, new Date().toISOString())
+        continue
+      }
+      this.db.exec('BEGIN IMMEDIATE')
+      try {
+        this.db
+          .prepare('INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)')
+          .run(migration.version, migration.name, new Date().toISOString())
+        this.db.exec(`PRAGMA user_version = ${migration.version}`)
+        this.db.exec('COMMIT')
+        current = migration.version
+      } catch (error) {
+        try {
+          this.db.exec('ROLLBACK')
+        } catch {
+          // already rolled back
+        }
+        throw error
+      }
+    }
+    if (current < SCHEMA_VERSION) {
+      throw new Error(`schema 迁移未完成：${current}/${SCHEMA_VERSION}`)
+    }
+  }
+
+  getSchemaVersion(): number {
+    const row = this.db.prepare('PRAGMA user_version').get() as { user_version?: number } | undefined
+    const version = Number(row?.user_version ?? 0)
+    return Number.isFinite(version) ? version : 0
+  }
+
+  listSchemaMigrations(): Array<{ version: number; name: string; appliedAt: string }> {
+    const rows = this.db
+      .prepare('SELECT version, name, applied_at FROM schema_migrations ORDER BY version ASC')
+      .all() as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      version: Number(row.version),
+      name: String(row.name),
+      appliedAt: String(row.applied_at)
+    }))
   }
 
   /**
@@ -767,31 +892,44 @@ export class Store {
   }
 
   saveTimetable(snapshot: TimetableSnapshot): void {
-    this.db.exec('DELETE FROM timetable_entries')
-    const statement = this.db.prepare(
-      `INSERT INTO timetable_entries
-       (id, semester_id, course_name, teacher, room, day_of_week, start_section, end_section, week_mask, weeks, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    const now = new Date().toISOString()
-    for (const entry of snapshot.entries) {
-      statement.run(
-        entry.id,
-        snapshot.semesterId ?? null,
-        entry.courseName,
-        entry.teacher ?? null,
-        entry.room ?? null,
-        entry.dayOfWeek,
-        entry.startSection,
-        entry.endSection,
-        entry.weekMask,
-        JSON.stringify(entry.weeks),
-        now
+    // 课表是「删旧 + 插新」的整包替换；必须放进事务，任何一行失败都回滚，
+    // 不能出现旧课表已删、新课表只写一半的空窗。
+    this.db.exec('BEGIN IMMEDIATE')
+    try {
+      this.db.exec('DELETE FROM timetable_entries')
+      const statement = this.db.prepare(
+        `INSERT INTO timetable_entries
+         (id, semester_id, course_name, teacher, room, day_of_week, start_section, end_section, week_mask, weeks, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
+      const now = new Date().toISOString()
+      for (const entry of snapshot.entries) {
+        statement.run(
+          entry.id,
+          snapshot.semesterId ?? null,
+          entry.courseName,
+          entry.teacher ?? null,
+          entry.room ?? null,
+          entry.dayOfWeek,
+          entry.startSection,
+          entry.endSection,
+          entry.weekMask,
+          JSON.stringify(entry.weeks),
+          now
+        )
+      }
+      this.db.prepare(
+        'INSERT OR REPLACE INTO timetable_meta (key, value) VALUES (?, ?)'
+      ).run('snapshot', JSON.stringify(snapshot))
+      this.db.exec('COMMIT')
+    } catch (error) {
+      try {
+        this.db.exec('ROLLBACK')
+      } catch {
+        // already rolled back
+      }
+      throw error
     }
-    this.db.prepare(
-      'INSERT OR REPLACE INTO timetable_meta (key, value) VALUES (?, ?)'
-    ).run('snapshot', JSON.stringify(snapshot))
   }
 
   getTimetable(): TimetableSnapshot | null {
@@ -1193,28 +1331,37 @@ export class Store {
               note, brief, draft, submission, url, updated_at AS updatedAt
        FROM tasks ORDER BY COALESCE(due_at, published_at, detected_at) ASC`
     ).all() as Array<Record<string, unknown>>
-    return rows.map((row) => ({
-      id: String(row.id),
-      courseId: Number(row.courseId),
-      courseName: String(row.courseName),
-      activityId: Number(row.activityId),
-      title: String(row.title),
-      type: String(row.type) as AssignmentTask['type'],
-      status: String(row.status) as AssignmentTask['status'],
-      publishedAt: row.publishedAt ? String(row.publishedAt) : undefined,
-      detectedAt: String(row.detectedAt),
-      dueAt: row.dueAt ? String(row.dueAt) : undefined,
-      reviewPasses: row.reviewPasses ? JSON.parse(String(row.reviewPasses)) : [],
-      artifacts: row.artifacts ? JSON.parse(String(row.artifacts)) : [],
-      needsUser: Boolean(row.needsUser),
-      note: row.note ? String(row.note) : undefined,
-      brief: row.brief ? String(row.brief) : undefined,
-      draft: row.draft ? (JSON.parse(String(row.draft)) as AssignmentTask['draft']) : undefined,
-      submission: row.submission
-        ? (JSON.parse(String(row.submission)) as AssignmentTask['submission'])
-        : undefined,
-      url: row.url ? String(row.url) : undefined
-    }))
+    return rows.map((row) => {
+      const id = String(row.id)
+      return {
+        id,
+        courseId: Number(row.courseId),
+        courseName: String(row.courseName),
+        activityId: Number(row.activityId),
+        title: String(row.title),
+        type: String(row.type) as AssignmentTask['type'],
+        status: String(row.status) as AssignmentTask['status'],
+        publishedAt: row.publishedAt ? String(row.publishedAt) : undefined,
+        detectedAt: String(row.detectedAt),
+        dueAt: row.dueAt ? String(row.dueAt) : undefined,
+        reviewPasses: row.reviewPasses
+          ? safeJsonParse(String(row.reviewPasses), [] as AssignmentTask['reviewPasses'], `tasks.${id}.review_passes`)
+          : [],
+        artifacts: row.artifacts
+          ? safeJsonParse(String(row.artifacts), [] as AssignmentTask['artifacts'], `tasks.${id}.artifacts`)
+          : [],
+        needsUser: Boolean(row.needsUser),
+        note: row.note ? String(row.note) : undefined,
+        brief: row.brief ? String(row.brief) : undefined,
+        draft: row.draft
+          ? safeJsonParse(String(row.draft), undefined as AssignmentTask['draft'], `tasks.${id}.draft`)
+          : undefined,
+        submission: row.submission
+          ? safeJsonParse(String(row.submission), undefined as AssignmentTask['submission'], `tasks.${id}.submission`)
+          : undefined,
+        url: row.url ? String(row.url) : undefined
+      }
+    })
   }
 
   upsertTask(task: AssignmentTask): void {
@@ -1463,10 +1610,26 @@ export class Store {
     }
   }
 
-  pruneAuditLogs(days: number): number {
-    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString()
-    const result = this.db.prepare('DELETE FROM audit_logs WHERE created_at < ?').run(cutoff) as { changes?: number }
-    return Number(result?.changes ?? 0)
+  /**
+   * 审计保留策略：普通操作记录按 `days`（默认 90 天）清理；
+   * campus.status 心跳单独保留 `heartbeatDays`（默认 7 天），避免心跳
+   * 因自动探测长期堆积，同时不影响普通审计的追溯周期。
+   */
+  pruneAuditLogs(days: number, heartbeatDays = 7): number {
+    const safeDays = Number.isFinite(days) && days > 0 ? days : 90
+    const safeHeartbeatDays = Number.isFinite(heartbeatDays) && heartbeatDays > 0 ? heartbeatDays : 7
+    const cutoff = new Date(Date.now() - safeDays * 86_400_000).toISOString()
+    const heartbeatCutoff = new Date(Date.now() - safeHeartbeatDays * 86_400_000).toISOString()
+    let changes = 0
+    const regular = this.db
+      .prepare("DELETE FROM audit_logs WHERE created_at < ? AND action NOT LIKE 'campus.status%'")
+      .run(cutoff) as { changes?: number }
+    changes += Number(regular?.changes ?? 0)
+    const heartbeat = this.db
+      .prepare("DELETE FROM audit_logs WHERE created_at < ? AND action LIKE 'campus.status%'")
+      .run(heartbeatCutoff) as { changes?: number }
+    changes += Number(heartbeat?.changes ?? 0)
+    return changes
   }
 
   pruneNotifications(keep: number): number {
@@ -1499,10 +1662,13 @@ export class Store {
   }
 
   close(): void {
+    this.stopHousekeeping()
+    if (this.closed) return
     try {
       this.db.close()
     } catch {
       // ignore
     }
+    this.closed = true
   }
 }
