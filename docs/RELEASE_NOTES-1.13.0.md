@@ -6,7 +6,7 @@
 - **LMS 同步完整性**：`LmsSyncResult` 新增 `complete` 标志；任一课程请求失败或返回畸形时整轮不对账，已确认 / 提交中 / 到期任务不被误改；空活动列表（200）按正常空同步处理。
 - **桥接两阶段游标**：Telegram offset、Email UID、JSONL 文件游标由适配器通过 `cursorCommit` 产出，消息事务落库成功后才提交游标，崩溃最多重读、不丢消息（at-least-once）。
 - **DawnUI 性能优化**：动效组件库改为可视区挂载 + 网格虚拟化，最多同时挂载 14 个实时组件；动画时钟无挂载自动停机，计时器按 owner 清理，180 组件页不再持续高 CPU / GPU。
-- **打包瘦身**：`build.files` 只收 `out/`、`resources/` 与 `package.json`，移除 `electron-updater` / `piscina` 及 `node_modules` 复制；app.asar 约 4.38MB，安装包约 123MB。
+- **打包瘦身**：`build.files` 只收 `out/`、`resources/` 与 `package.json`，移除 `electron-updater` / `piscina` 及 `node_modules` 复制；app.asar 约 4.38MB，安装包约 282MB。
 - **备份 / 审计 / 临时数据治理**：启动与每 6 小时执行 housekeeping；普通审计保留 90 天、校园网心跳保留 7 天；标准备份保留 7 份且不碰非标准备份；`cleanup-temp.ps1` 默认 dry-run、走回收站；新增 `cleanup-audit.mjs` 与 `backup-db.mjs`。
 - **数据健康页与 `app:cleanup`**：侧栏新增「数据健康」，展示备份份数、审计行数 / 心跳、磁盘占用与桥接游标；支持清理 WebView 缓存与旧备份，均需二次确认。
 - **UI 一致性**：课程名模板串统一清洗（LMS / 课表 / 总览），设置页「桥接设置」锚点直达，侧栏未读徽标按会话去重，设置保存按字段防抖且卸载即 flush，桥接状态文案统一。
@@ -18,7 +18,7 @@
 - 首次启动会执行数据库备份与校验（`VACUUM INTO` + `integrity_check`），备份目录只保留最近 7 份标准备份；`PRAGMA user_version` 升至 1，并写入 `schema_migrations` 基线 `1.13.0`。
 - 校园网密码不再通过 argv 传递；1.13 安装包内的 `campus_login.exe` 与主程序配套构建，`release.ps1` 会做 stdin 协议冒烟。
 - 更新下载不再保留旧的 `%LOCALAPPDATA%\mozhou-updater\installer.exe` 常驻缓存；旧版本安装包会在启动或安装后移入 `downloads/old/<批次>/`，可手工恢复。
-- app.asar 从约 256.4MB 降至约 4.38MB，安装包从约 332MB 降至约 123MB。
+- app.asar 从约 256.4MB 降至约 4.38MB，安装包从约 332MB 降至约 282MB。
 
 ## 回滚提示
 
@@ -40,7 +40,8 @@
 
 ## 发布产物（1.13.0）
 
-- 安装包：`release/Mozhou-Setup-1.13.0.exe`（大小与 SHA256 待发布后填）。
-- `release/SHA256SUMS.txt` 与 `release/installed.json` 待发布后生成并核验。
-- 安装版 FileVersion / ProductVersion 待发布后核验为 1.13.0 / 1.13.0.0。
-- 15 页 CUA 真机验收待发布后执行并记录。
+- 安装包：`release/Mozhou-Setup-1.13.0.exe`，295,796,939 字节（282.09 MB）。
+- SHA256：`F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0`；`release/SHA256SUMS.txt` 与 `release/installed.json` 同值一致，`release/latest.yml` 为 `version: 1.13.0`。
+- 安装版 FileVersion / ProductVersion：1.13.0 / 1.13.0.0；主窗口「墨舟」正常拉起。
+- 构建时间：2026/12/14 17:08:32；构建报告 `release/build-logs-1.13.0/REPORT.md`。
+- 15 页 CUA 真机验收：15/15 PASS（详见 `docs/REGRESSION-1.13.0.md` 的 CUA 实测节）。

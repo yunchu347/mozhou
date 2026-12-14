@@ -3,7 +3,7 @@
 测试设备：YUNCHU/win，日期 2026-12-14（Asia/Shanghai）。
 
 - 基线：`release/1.12.0` HEAD `6ae4ea1`（`package.json` version 1.12.0，79 个 IPC 通道，54 项办事大厅服务，DawnUI 180 组件 / 5 集合，17 个检查脚本）。
-- 1.13.0 收口分支：`release/1.13.0` HEAD `d350fd2`（`package.json` version 1.13.0，80 个 IPC 通道）。
+- 1.13.0 收口分支：`release/1.13.0` HEAD `5b1ef5a`（`package.json` version 1.13.0，80 个 IPC 通道）。
 - 工作树：提交前为干净状态；本文件与同批文档提交后由 lead 复核。
 
 ## 基线（1.12.0）
@@ -18,7 +18,7 @@
 
 ## 1.13.0 自动化检查
 
-在 `release/1.13.0` HEAD `d350fd2` 上执行：
+在 `release/1.13.0` HEAD `5b1ef5a` 上执行：
 
 | 命令 | 结果 |
 | --- | --- |
@@ -59,7 +59,7 @@
 | 稳定性 | LMS 同步完整性 | `LmsSyncResult.complete` / `errors`；不完整同步不对账；空活动列表正常；错误指纹限流 | `check-lms-sync` |
 | 稳定性 | 桥接两阶段游标 | `BridgeSnapshot.cursorCommit`；`persistBridgeSnapshot` 消息事务成功后才写 `bridge_kv`；at-least-once | `check-cursor-ack` |
 | 性能 | DawnUI 性能优化 | 可视区挂载 / 网格虚拟化 / 最多 14 个实时组件；无 live 停钟；计时器 owner 清理；containment | `check-dawnui` 断言 + CUA 动效页复测 |
-| 体积 | 打包瘦身 | `build.files` 去除 `node_modules`；移除 `electron-updater` / `piscina`；asar 4.38MB，安装包约 123MB | `check-package`，asar ≤ 20MB |
+| 体积 | 打包瘦身 | `build.files` 去除 `node_modules`；移除 `electron-updater` / `piscina`；asar 4.38MB，安装包约 282MB | `check-package`，asar ≤ 20MB |
 | 数据 | 备份 / 审计 / 临时数据治理 | 启动 `prune(7)` + `startHousekeeping()`；心跳 7 天 / 普通 90 天；`VACUUM INTO` 备份 + `integrity_check`；`cleanup-temp.ps1` 默认 dry-run 走回收站；`cleanup-audit.mjs` dry-run | `check-data-113` / `check-data-health` |
 | 数据 | 数据健康页 + `app:cleanup` | 侧栏「数据健康」：备份份数、审计行数 / 心跳、磁盘占用、桥接游标、重复消息报告；`app:cleanup` 清理 WebView 缓存 / 旧备份（二次确认） | `check-ui` + CUA |
 | UI | UI 一致性 | 课程名模板串清洗（LMS / 课表 / 总览 / 数据库落库读取）；设置「桥接设置」锚点滚动；侧栏未读按会话去重；按 key debounce + 卸载 flush；桥接状态文案统一 | `check-ui` + CUA |
@@ -67,19 +67,20 @@
 
 ## 安装版验收模板（1.13.0）
 
-发布后由 lead / final-build 填写以下表格；哈希、大小与时间必须以实际产物为准，不得提前填写：
+以下为最终实测值，以实际产物为准：
 
 | 项 | 值 |
 | --- | --- |
 | 安装包 | `release/Mozhou-Setup-1.13.0.exe` |
-| 大小 | 待发布后填（字节 / MB） |
-| SHA256 | 待发布后填 |
-| `release/SHA256SUMS.txt` | 与实包一致（待发布后填） |
-| `release/installed.json` | `version = 1.13.0`，`installerSha256` 与实包一致（待发布后填） |
-| 安装版 FileVersion / ProductVersion | 1.13.0 / 1.13.0.0（待发布后核验） |
-| 主窗口 | 标题「墨舟」拉起并正常响应（待发布后核验） |
-| 构建时间 | 待发布后填 |
-| 代码签名 | electron-builder 无证书，跳过签名（沿用既有，非阻塞） |
+| 大小 | 295,796,939 字节 / 282.09 MB |
+| SHA256 | `F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0` |
+| `release/SHA256SUMS.txt` | 与实包同值 `F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0  Mozhou-Setup-1.13.0.exe` |
+| `release/installed.json` | `version = 1.13.0`，`installerSha256` 与实包一致（同值）；`installedAt=2026-12-14T09:09:45Z`（本地 17:09:45） |
+| `release/latest.yml` | `version: 1.13.0`，`size: 295796939` |
+| 安装版 FileVersion / ProductVersion | 1.13.0 / 1.13.0.0 |
+| 主窗口 | 标题「墨舟」拉起并正常响应（PID 37136，`Responding=True`） |
+| 构建时间 | 2026/12/14 17:08:32 |
+| 代码签名 | electron-builder 无证书，跳过签名（安装包 NotSigned，SmartScreen 可能提示；沿用既有，非阻塞） |
 
 ## 15 页 CUA 真机验收矩阵（1.13.0）
 
@@ -125,26 +126,89 @@
 - 本机 `pnpm` strict-dep-builds 策略可能导致 `pnpm install` 报 `ERR_PNPM_IGNORED_BUILDS`，需 `--config.strict-dep-builds=false`。
 - `release/` 目录被 `.gitignore` 忽略：`release/notes-1.13.0.md`、`release/SHA256SUMS.txt`、`release/installed.json` 均为落盘副本，不随文档提交入库。
 
-## 最终构建与安装（1.13.0，待发布后填）
+## 最终构建与安装（1.13.0）
 
-本节由 lead / final-build 在 `release/1.13.0` 最终 HEAD 上执行 `pnpm release` 后填写。要求：
+在 `release/1.13.0` HEAD `5b1ef5a`（`package.json` version 1.13.0，`git status --porcelain` 为空）上执行 `pnpm release`；`pnpm typecheck` / `pnpm test` / `pnpm build` / `pnpm release` 均 exit 0，`check-release` 输出 `release metadata ok: 1.13.0`。
 
-- `package.json` version = 1.13.0，README 含 1.13.0 与 `Mozhou-Setup-<version>.exe` 占位。
-- `pnpm typecheck` / `pnpm test` / `pnpm build` 全部 exit 0；`check-release` 输出 `release metadata ok: 1.13.0`。
-- 安装包、`release/SHA256SUMS.txt`、`release/installed.json` 的哈希与大小三处一致。
-- 安装版 FileVersion / ProductVersion 为 1.13.0 / 1.13.0.0；主窗口标题「墨舟」正常拉起。
-- 构建过程自动备份数据库（`VACUUM INTO` + `integrity_check`），旧备份保留不超过 7 份。
+| 项 | 值 |
+| --- | --- |
+| 安装包 | `release/Mozhou-Setup-1.13.0.exe` |
+| 大小 | 295,796,939 字节（282.09 MB） |
+| SHA256 | `F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0` |
+| `release/SHA256SUMS.txt` | 同值：`F14BF0995A2B989275B9A8A83DEA5614E2F868E05D62353E1D49CCAA5A1F1BC0  Mozhou-Setup-1.13.0.exe` |
+| `release/installed.json` | `version=1.13.0`，`installerSha256` 与实包一致；`installedAt=2026-12-14T09:09:45Z`（本地 17:09:45），`buildDate=2026-12-14T09:08:32Z` |
+| `release/latest.yml` | `version: 1.13.0`，`size: 295796939` |
+| 安装版 | `%LOCALAPPDATA%\Programs\mozhou\墨舟.exe`，FileVersion=1.13.0 / ProductVersion=1.13.0.0 |
+| 主窗口 | 标题「墨舟」，HWND 5113944，PID 37136，`Responding=True` |
+| 启动日志 | `%APPDATA%\墨舟\logs\main.log` 记录 `[app] 墨舟启动 {"version":"1.13.0"}` |
+| 构建时间 | 2026/12/14 17:08:32 |
+| 构建报告 | `release/build-logs-1.13.0/REPORT.md`（`01-typecheck` / `02-test` / `03-build` / `04-release` 日志） |
+| 代码签名 | electron-builder 无证书，跳过签名；安装包 NotSigned，SmartScreen 可能提示（非阻塞） |
 
-（待填：安装包路径、大小、SHA256、构建时间、安装版路径、签名跳过项）
+包内容核验：
 
-## CUA 实测（1.13.0，待发布后填）
+- `release/win-unpacked/resources/app.asar`：4,593,591 字节（4.38 MB，远低于 20 MB 上限）。
+- `release/win-unpacked/resources/app.asar.unpacked/out/main/chunks`：存在（`helpers-CB049gLf.js` 1,646 字节、`messageWorker.js` 1,770 字节）。
+- campus sidecar `campus_login.exe`：5,865,303 字节，SHA256 `099A89C23CADF7887F5B6A05F08C556E57B46B561EA83FE2C844266936024658`；stdin `{"mode":"status"}` 返回 `ok:true`、`online:true`；与主仓重建 exe 的 SHA256 一致。
 
-本节由 lead / 后续 CUA 子代理在安装版上填写，必须使用 `@deepseek-ai/dsh-cua-bundle` 逐页点击，不得只用静态脚本或 CDP。
+安装流程：`pnpm release` 停止旧进程 4 个 → `VACUUM INTO` 备份数据库（`mozhou-20261214-170808.db`，9,138,176 字节，`integrity=ok`，按保留策略清理 9 个旧备份）→ 重建 campus sidecar → `pnpm dist` 生成 NSIS 安装包 → 静默安装 `/S` exit 0 → 校验版本、刷新桌面 / 开始菜单快捷方式、写 `installed.json`、拉起主窗口。
 
-- 窗口标题 / 尺寸 / windowId：待填
-- 报告路径与截图目录：待填
-- 15 页结果：待填（逐页 PASS / PASS（页面）+ BLOCKED（数据）/ FAIL）
-- 崩溃、错误浮层、控制台异常：待填
-- 动效页 CPU / GPU 复测：待填
-- 数据健康页清理动作实测：待填
-- 结论：待填（要求 15/15 页面 PASS；外部数据项可 BLOCKED）
+## CUA 实测（1.13.0）
+
+使用 `@deepseek-ai/dsh-cua-bundle` 的 `cua_run_code`（CUA 窗口操作 + UIA + 截图）在 1.13.0 安装版上逐页点击验收，测试时间 2026-12-14 17:12–17:36（Asia/Shanghai）。
+
+- 被测程序：`%LOCALAPPDATA%\Programs\mozhou\墨舟.exe`，FileVersion 1.13.0 / ProductVersion 1.13.0.0。
+- 隔离环境：打包版不读 `MOZHOU_USER_DATA`（`!app.isPackaged` 保护），改用 `--user-data-dir=tmp/qa-cua-1.13.0/userdata`；启动前从真实库只读快照（`real-snapshot-before.db`，含 WAL 一致视图）复制为隔离库，未复制 `vault.bin` 与用户凭据。
+- 报告：`tmp/qa-cua-1.13.0/REPORT.md`；截图目录：`tmp/qa-cua-1.13.0/pages/`（15 页 + 专项截图 + `_contact.png` 汇总）。
+
+结果：**15/15 页面 PASS**，无崩溃、无错误浮层、无白屏、无 P1 阻断。对 15 页 UIA Document 全文扫描 `加载失败` / `出错了` / `发生错误` / `未响应` / `崩溃` / `Error:` / `undefined` / `NaN` 全部 0 命中。
+
+| # | 页面 | 结果 |
+| --- | --- | --- |
+| 1 | 总览 | PASS（17 在修课程、1 待确认、62 未读提醒、校园网在线） |
+| 2 | 校园入口 | PASS（22 入口，应用内打开） |
+| 3 | 办事大厅 | PASS（54 项服务，学生 22 / 教职工 22 / 单位 17） |
+| 4 | LMS 学习 | PASS（1 项进行中，待确认任务保持 awaiting-review，草稿 850 字，课程名无模板串） |
+| 5 | 我的课表 | PASS（第 16 周，ICS / CSV 导出） |
+| 6 | 学业档案 | PASS（数据 BLOCKED：需学校账号，空态正常） |
+| 7 | 知网与图书馆 | PASS（外网检索未实际执行） |
+| 8 | PDF 阅读 | PASS（`qa-test-1.11.pdf`，扫描件提示正常，viewer 有非阻断 AX 提示） |
+| 9 | 校园网 | PASS（在线、Dr.COM EPortal、自动重登已启用） |
+| 10 | 消息中心 | PASS（796 条未读 · 20 会话，桥接状态分层正确） |
+| 11 | 提醒中心 | PASS（62 条未读、筛选正常；遗留历史通知见 P2） |
+| 12 | 动效组件库 | PASS（180 组件，挂载 8 / 排队 0，性能见 P2） |
+| 13 | 操作记录 | PASS（默认 232 条，显示心跳 13461 条） |
+| 14 | 数据健康 | PASS（备份 0、审计 13461 行 / 心跳 98.3%、磁盘 12.9 MB、QQ 游标 62 会话） |
+| 15 | 设置 | PASS（版本 1.13.0，构建时间 2026/12/14 17:08:32；模型 Key / 邮件 / Telegram 未保存） |
+
+1.13 专项验收：
+
+- 设置模型 Key：隔离库 `settings` 表无任何 `llm*` key（尤其无 `llmApiKey`），界面显示「未保存」，提示只存 DPAPI、不明文入库。
+- Telegram / 邮件未配置：Telegram 卡片「未保存 Token」、启用关；邮件卡片「未保存凭据」，IMAP 993/TLS、SMTP 465/TLS，发送前人工确认默认开。
+- 作业确认与自动提交：「作业确认与自动提交」默认未勾选，`autoSubmitAfterConfirm=false`，`confirmBeforeSubmit` 强制 true。
+- 数据健康：备份 0 份（未复制真实备份目录）、审计 13461 行（心跳 13229、98.3%）、磁盘 12.9 MB（DB 8.9 / WAL 3.9 / 日志 144 B / 备份 0 / WebView 缓存 0）、QQ 桥接游标 62 会话；「清理缓存」二次确认弹窗可打开、可取消。
+- 消息中心：顶部「796 条未读消息 · 20 个未读会话」；QQ NT 本地索引 62 会话 / 7303 条，LLBot 实时写入不可用（fetch failed）。
+- LMS：唯一待确认任务全程 `awaiting-review` / `needs_user=1`，仅只读查看 850 字草稿后收起，未确认、未提交、未改动。
+- 操作记录：默认「最近 232 条」无校园网心跳，「显示心跳」切换后「最近 13461 条」，导出 CSV 按钮存在。
+- 动效组件库：180 组件，滚动虚拟化只挂载 8 个 / 排队 0 / 跟踪计时器 3；10s 采样 renderer 6.391 CPU 秒 = 63.5% 单核（3.5% 全核，本机 18 线程），GPU 3D 平均 5.3% / 峰值 5.6%；切到总览闲置 10s = 0.47% 单核。
+- PDF：1 个 `qa-test-1.11.pdf`（扫描件无文本层，提示「扫描件没有文本层，无法提取文字」）；应用内打开独立窗口 1284×1018，显示 1/1 页、90%。
+- 版本：设置「关于与维护」显示 1.13.0，构建时间 2026/12/14 17:08:32。
+
+真实 profile 前后指纹（真实实例 PID 37136 全程运行、未重启、未操作）：
+
+| 指标 | 测试前 | 测试后 | 判定 |
+| --- | --- | --- | --- |
+| tasks 行数 | 3 | 3 | 不变 |
+| tasks 业务字段指纹（排除 updated_at） | 4607c87e2fff5d47 | 4607c87e2fff5d47 | 不变 |
+| notifications 行数 | 62 | 62 | 不变（指纹一致） |
+| audit_logs 总行数 | 13459 | 13459 | 不变 |
+| campus.status 行数 | 13227 | 13227 | 不变 |
+| 非心跳 audit 行数 / 指纹 | 232 / 78f6de878a006dff | 232 / 78f6de878a006dff | 不变 |
+
+结论：没有测试导致的真实库写入；唯一差异是真实运行实例对「唯一待确认任务」的 `updated_at` 做了自身 120s 定时更新（status 仍 awaiting-review / needs_user=1），业务字段与状态不变。
+
+P2 记录（不阻断）：
+
+1. 动效组件库 renderer 单核 CPU 63.5%（全核 3.5%，未达「≤20% 单核」理想值）；较 1.12.0 的 133.9% 已下降约 52.6%，建议继续收敛离屏组件的计时器 / 动画帧循环。
+2. PDF 内置 viewer 可访问性层提示「无法访问此 PDF 文件。无法下载文本提取文件，请稍后再试。」；视觉渲染正常，同 1.11.0 已知非阻断问题。
+3. 提醒中心保留上一轮 CUA 验收遗留的「已确认 / 进入提交队列」通知，与当前任务 awaiting-review 不一致；属所复制真实库中的历史测试数据，非本轮产生、非本轮代码回归。
