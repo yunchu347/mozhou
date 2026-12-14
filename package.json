@@ -13,7 +13,7 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:dawnui": "node scripts/build-dawnui.mjs",
-    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-ipc-docs.mjs && node scripts/check-bridges.mjs && node scripts/check-telegram.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs && node scripts/check-update.mjs && node scripts/check-records.mjs && node scripts/check-autosubmit.mjs && node scripts/check-pdf.mjs",
+    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-ipc-docs.mjs && node scripts/check-bridges.mjs && node scripts/check-telegram.mjs && node scripts/check-email.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs && node scripts/check-update.mjs && node scripts/check-records.mjs && node scripts/check-autosubmit.mjs && node scripts/check-pdf.mjs",
     "dist": "electron-vite build && electron-builder --win nsis",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1"
   },
@@ -21,12 +21,16 @@
     "@fluentui/react-components": "^9.72.0",
     "@fluentui/react-icons": "^2.0.300",
     "electron-updater": "^6.3.9",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.4",
+    "nodemailer": "^10.6.6",
     "piscina": "5.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",
+    "@types/nodemailer": "^8.0.2",
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",

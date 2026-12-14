@@ -59,7 +59,7 @@ type AppResult<T> =
 | `messages:mark-read` | `{threadId}` | `MessageThreadView \| null` | 20s | 标记单个会话已读 |
 | `messages:mark-all-read` | `{platform?}` | `MessageThreadView[]` | 20s | 标记当前平台全部已读 |
 | `messages:set-thread-flags` | `{threadId, flags}` | `MessageThreadView \| null` | 20s | 置顶 / 免打扰 |
-| `messages:send` | `{threadId, text}` | `ChatMessage` | 20s | 仅 QQ OneBot 会话可发送；本地索引和微信只读 |
+| `messages:send` | `{threadId, text, confirmed?}` | `ChatMessage` | 20s | QQ OneBot / Telegram / 邮件可发送；邮件必须 `confirmed=true`（发送前人工确认），本地索引和微信只读 |
 | `messages:sync` | 无 | `MessageSyncResult` | 60s | 立即同步所有已配置桥接，返回错误清单 |
 | `messages:bridge-statuses` | 无 | `BridgeStatus[]` | 10s | 各平台连接状态、会话数、消息数和预留状态 |
 | `jwgl:timetable` | 无 | `TimetableSnapshot` | 20s | 读取缓存课表并按开学日期计算当前周 |

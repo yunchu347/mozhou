@@ -135,8 +135,8 @@ const api: AppApi = {
     invoke(IPC.messagesMarkAllRead, { platform }),
   setMessageThreadFlags: (threadId: string, flags: { pinned?: boolean; muted?: boolean }): Promise<MessageThreadView | null> =>
     invoke(IPC.messagesSetThreadFlags, { threadId, flags }),
-  sendMessage: (threadId: string, text: string): Promise<ChatMessage> =>
-    invoke(IPC.messagesSend, { threadId, text }),
+  sendMessage: (threadId: string, text: string, confirmed?: boolean): Promise<ChatMessage> =>
+    invoke(IPC.messagesSend, { threadId, text, confirmed }),
   syncMessages: (): Promise<MessageSyncResult> => invoke(IPC.messagesSync),
   getBridgeStatuses: (): Promise<BridgeStatus[]> => invoke(IPC.messagesBridgeStatuses),
   searchMessages: (query: string, options?: { platform?: ChatPlatform; threadId?: string; limit?: number }): Promise<MessageSearchHit[]> =>

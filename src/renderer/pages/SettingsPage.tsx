@@ -29,6 +29,9 @@ export function SettingsPage({
   const [libraryStatus, setLibraryStatus] = useState<CredentialStatus | null>(null)
   const [telegramToken, setTelegramToken] = useState('')
   const [telegramStatus, setTelegramStatus] = useState<CredentialStatus | null>(null)
+  const [emailUser, setEmailUser] = useState('')
+  const [emailPassword, setEmailPassword] = useState('')
+  const [emailStatus, setEmailStatus] = useState<CredentialStatus | null>(null)
   const [saved, setSaved] = useState('')
   const [captcha, setCaptcha] = useState<{ available: boolean; message: string; backends: string[] } | null>(null)
   const [settings, setSettings] = useState<AppSettings>(bootstrap.settings)
@@ -57,6 +60,7 @@ export function SettingsPage({
     void window.mozhou.getCredentialStatus('wsjf.ahmu.edu.cn').then(setFeeStatus).catch(() => undefined)
     void window.mozhou.getCredentialStatus('findahmu.libsp.cn').then(setLibraryStatus).catch(() => undefined)
     void window.mozhou.getCredentialStatus('telegram').then(setTelegramStatus).catch(() => undefined)
+    void window.mozhou.getCredentialStatus('email').then(setEmailStatus).catch(() => undefined)
     void window.mozhou.getPerformanceStats().then(setPerf).catch(() => undefined)
     const timer = window.setInterval(() => {
       void window.mozhou.getLlbotStatus().then(setLlbot).catch(() => undefined)
@@ -188,6 +192,34 @@ export function SettingsPage({
     try {
       setTelegramStatus(await window.mozhou.clearCredential('telegram'))
       setSaved('Telegram Bot Token 已清除')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const saveEmailCredential = async () => {
+    const user = emailUser.trim()
+    if ((!user && !emailStatus?.saved) || !emailPassword) {
+      setSaved('请填写邮箱账号和 IMAP/SMTP 授权码')
+      return
+    }
+    if (user && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(user)) {
+      setSaved('邮箱账号格式不正确')
+      return
+    }
+    try {
+      setEmailStatus(await onSaveCredential('email', user, emailPassword))
+      setEmailPassword('')
+      setSaved('邮箱账号与授权码已加密保存（host=email）')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const clearEmailCredential = async () => {
+    try {
+      setEmailStatus(await window.mozhou.clearCredential('email'))
+      setSaved('邮箱凭据已清除')
     } catch (error) {
       setSaved(error instanceof Error ? error.message : String(error))
     }
@@ -343,6 +375,83 @@ export function SettingsPage({
             <button className="btn btn-jade" onClick={() => void saveSchool()}><AppIcon name="check" /> 加密保存学校账号</button>
             <div className="notice">验证码由本机 ddddocr 小模型识别；连续 3 次识别失败会停止自动填写，改为手动输入验证码，避免锁号。</div>
             <div className="status-line"><span>验证码识别器</span><span className={`pill ${captcha?.available ? 'jade' : 'gold'}`}>{captcha?.available ? '已就绪' : '未安装 / 人工兜底'}</span></div>
+          </div>
+        </div>
+
+        <div className="card card-pad">
+          <div className="card-head">
+            <div>
+              <div className="card-title">邮件 · IMAP 收信 / SMTP 发送</div>
+              <div className="card-note">IMAP 只读拉取最近邮件；SMTP 发送前必须人工确认。账号与授权码只进 Windows DPAPI 加密库（host=email），不写设置、不进日志。</div>
+            </div>
+            <span className={`pill ${emailStatus?.saved ? 'jade' : 'crimson'}`}>{emailStatus?.saved ? '凭据已保存' : '未保存凭据'}</span>
+          </div>
+          <div className="form-stack">
+            <label className="switch-row">
+              <span><strong>启用邮件桥接</strong><small>按全局消息同步间隔拉取 INBOX；首次只回填最近 80 封，不碰已读/删除状态</small></span>
+              <input type="checkbox" checked={settings.emailBridgeEnabled} onChange={(event) => void patch('emailBridgeEnabled', event.target.checked)} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">IMAP 服务器</span>
+              <input className="input mono" value={settings.emailImapHost} onChange={(event) => schedulePatch('emailImapHost', event.target.value)} placeholder="imap.example.com" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">IMAP 端口</span>
+              <input className="input mono" type="number" min={1} max={65535} value={settings.emailImapPort} onChange={(event) => void patch('emailImapPort', Number(event.target.value))} />
+            </label>
+            <label className="switch-row">
+              <span><strong>IMAP 使用 TLS</strong><small>开启为隐式 TLS（993）；关闭为 STARTTLS（143）</small></span>
+              <input type="checkbox" checked={settings.emailImapSecure} onChange={(event) => void patch('emailImapSecure', event.target.checked)} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">SMTP 服务器</span>
+              <input className="input mono" value={settings.emailSmtpHost} onChange={(event) => schedulePatch('emailSmtpHost', event.target.value)} placeholder="smtp.example.com" />
+            </label>
+            <label className="form-row">
+              <span className="form-label">SMTP 端口</span>
+              <input className="input mono" type="number" min={1} max={65535} value={settings.emailSmtpPort} onChange={(event) => void patch('emailSmtpPort', Number(event.target.value))} />
+            </label>
+            <label className="switch-row">
+              <span><strong>SMTP 使用 TLS</strong><small>开启为 SMTPS（465）；关闭为 STARTTLS（587）</small></span>
+              <input type="checkbox" checked={settings.emailSmtpSecure} onChange={(event) => void patch('emailSmtpSecure', event.target.checked)} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">发件人</span>
+              <input className="input mono" value={settings.emailFrom} onChange={(event) => schedulePatch('emailFrom', event.target.value)} placeholder="留空使用邮箱账号" />
+            </label>
+            <label className="switch-row">
+              <span><strong>发送前人工确认</strong><small>默认开启：点发送后先弹确认框；后端仍强制要求 confirmed=true，任何调用方都无法静默发送</small></span>
+              <input type="checkbox" checked={settings.emailConfirmBeforeSend} onChange={(event) => void patch('emailConfirmBeforeSend', event.target.checked)} />
+            </label>
+            <label className="form-row">
+              <span className="form-label">IMAP 账号</span>
+              <input
+                className="input mono"
+                value={emailUser}
+                onChange={(event) => setEmailUser(event.target.value)}
+                placeholder={emailStatus?.saved ? '已保存账号；留空则沿用' : 'name@example.com'}
+                autoComplete="username"
+              />
+            </label>
+            <label className="form-row">
+              <span className="form-label">授权码 / 密码</span>
+              <input
+                className="input mono"
+                type="password"
+                value={emailPassword}
+                onChange={(event) => setEmailPassword(event.target.value)}
+                placeholder={emailStatus?.saved ? '已保存授权码；输入新值覆盖' : 'IMAP/SMTP 授权码（不是网页登录密码）'}
+                autoComplete="new-password"
+              />
+            </label>
+            <div className="form-row">
+              <span className="form-label">凭据操作</span>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button className="btn btn-mini btn-jade" onClick={() => void saveEmailCredential()}><AppIcon name="check" /> 保存邮箱凭据</button>
+                {emailStatus?.saved ? <button className="btn btn-mini btn-ghost" onClick={() => void clearEmailCredential()}>清除凭据</button> : null}
+              </div>
+            </div>
+            <div className="notice">{emailStatus?.saved ? `凭据保存于加密库（host=email，账号：${emailStatus.username}）。IMAP 只读，SMTP 发送前必须确认。` : '尚未保存邮箱凭据：邮件桥接会显示「未配置」，不影响 QQ / 微信 / Telegram。'}</div>
           </div>
         </div>
 
@@ -611,7 +720,7 @@ export function SettingsPage({
           <div className="card-head">
             <div>
               <div className="card-title">消息桥接</div>
-              <div className="card-note">QQ / 微信 / Telegram 可接；飞书、钉钉、邮件和 Webhook 留有扩展位</div>
+              <div className="card-note">QQ / 微信 / Telegram / 邮件可接；飞书、钉钉和 Webhook 留有扩展位</div>
             </div>
             <button className="btn btn-mini btn-ghost" onClick={() => void testBridge()}>测试 QQ</button>
           </div>
@@ -658,7 +767,7 @@ export function SettingsPage({
               ))}
             </div>
             {bridge ? <div className={`notice ${bridge.ok ? '' : 'notice-danger'}`}>{bridge.message}</div> : null}
-            <div className="notice">适配器接口：PortalAdapter / LmsAdapter / CnkiAdapter / CampusAdapter / MessageBridge。Telegram 已是真实 Bot API 适配器；飞书、钉钉、邮件与 Webhook 仍走通用 JSONL，接新平台只注册新适配器，不改消息中心。</div>
+            <div className="notice">适配器接口：PortalAdapter / LmsAdapter / CnkiAdapter / CampusAdapter / MessageBridge。Telegram 与邮件已是真实适配器；飞书、钉钉与 Webhook 仍走通用 JSONL，接新平台只注册新适配器，不改消息中心。</div>
           </div>
         </div>
 

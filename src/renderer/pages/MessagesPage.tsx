@@ -83,6 +83,7 @@ export function MessagesPage({
   const [error, setError] = useState('')
   const [draft, setDraft] = useState('')
   const [sending, setSending] = useState(false)
+  const [confirmingSend, setConfirmingSend] = useState(false)
   const selectedRef = useRef('')
   const bodyRef = useRef<HTMLDivElement | null>(null)
   const lastHistoryKey = useRef('')
@@ -180,6 +181,7 @@ export function MessagesPage({
     selectedRef.current = thread.id
     setSelectedId(thread.id)
     setNotice('')
+    setConfirmingSend(false)
     void loadHistory(thread.id)
   }
 
@@ -225,14 +227,19 @@ export function MessagesPage({
     }
   }
 
-  const send = async () => {
+  const send = async (confirmed = false) => {
     const text = draft.trim()
     if (!text || !selected || sending) return
+    if (selected.platform === 'email' && bootstrap.settings.emailConfirmBeforeSend && !confirmed) {
+      setConfirmingSend(true)
+      return
+    }
     setSending(true)
     setError('')
     try {
-      await window.mozhou.sendMessage(selected.id, text)
+      await window.mozhou.sendMessage(selected.id, text, selected.platform === 'email' ? true : undefined)
       setDraft('')
+      setConfirmingSend(false)
       await Promise.all([loadThreads(), loadHistory(selected.id, true)])
       setNotice('消息已发送')
     } catch (reason) {
@@ -255,12 +262,19 @@ export function MessagesPage({
   const selected: MessageThreadView | null =
     threads.find((thread) => thread.id === selectedId) ??
     (history?.thread ? { ...history.thread, messageCount: history.messages.length } : null)
+  const selectedStatus = selected ? statuses.find((status) => status.platform === selected.platform) : undefined
+  const emailReady = Boolean(
+    selectedStatus &&
+      (selectedStatus.connection === 'connected' ||
+        selectedStatus.connection === 'configured' ||
+        selectedStatus.connection === 'degraded')
+  )
   const canSend = Boolean(
     selected &&
       ((selected.platform === 'qq' && selected.bridgeId === 'qq-onebot') ||
-        selected.bridgeId === 'telegram-bot')
+        selected.bridgeId === 'telegram-bot' ||
+        (selected.platform === 'email' && selected.bridgeId === 'email-smtp' && emailReady))
   )
-  const selectedStatus = selected ? statuses.find((status) => status.platform === selected.platform) : undefined
   const sendLockedHint = selected
     ? selected.platform === 'qq' && selected.bridgeId !== 'qq-onebot'
       ? '本地索引只读 · 切到 LLBot 后可回复'
@@ -282,7 +296,7 @@ export function MessagesPage({
           <div className="eyebrow">MESSAGES · UNIFIED INBOX</div>
           <h1 className="page-title">消息中心</h1>
           <div className="page-subtitle">
-            把 QQ、微信、Telegram 和以后要接的飞书 / 钉钉 / 邮件汇到一处。QQ OneBot 与 Telegram Bot 会话可直接回复；本地索引和微信保持只读。
+            把 QQ、微信、Telegram、邮件和以后要接的飞书 / 钉钉汇到一处。QQ OneBot、Telegram Bot 与邮件会话可直接回复（邮件发送前确认）；本地索引和微信保持只读。
           </div>
         </div>
         <div className="header-actions">
@@ -516,6 +530,24 @@ export function MessagesPage({
         当前接入 {activeStatuses.length} 个平台，{plannedCount} 个接口仍为预留；点右上角「桥接设置」查看详情。
         {bootstrap.settings.messageSyncIntervalSec ? ` 每 ${bootstrap.settings.messageSyncIntervalSec} 秒自动同步。` : ''}
       </div>
+      {confirmingSend && selected?.platform === 'email' ? (
+        <div className="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="email-send-confirm-title">
+          <div className="modal-card card card-pad">
+            <div className="card-title" id="email-send-confirm-title">确认发送邮件</div>
+            <div className="card-note">
+              收件人：<span className="mono">{selected.externalId}</span><br />
+              主题：{draft.trim().split(/\r?\n/).find(Boolean)?.slice(0, 120) || '（无主题）'}
+            </div>
+            <div className="notice">邮件通过 SMTP 发出后不可撤回。确认内容无误再发送。</div>
+            <div className="modal-actions">
+              <button className="btn btn-mini btn-ghost" onClick={() => setConfirmingSend(false)}>取消</button>
+              <button className="btn btn-mini btn-jade" onClick={() => void send(true)} disabled={sending}>
+                <AppIcon name="send" /> {sending ? '发送中' : '确认发送'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
     </>
   )
 }
