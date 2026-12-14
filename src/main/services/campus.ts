@@ -15,6 +15,26 @@ type CampusScriptResult = {
   ip?: string
   message?: string
 }
+type CampusRunPayload = {
+  mode?: 'login' | 'status'
+  username?: string
+  password?: string
+  carrier?: string
+}
+type CampusRunInput = {
+  payload?: CampusRunPayload
+  secrets?: string[]
+}
+
+/** 把错误输出里可能回显的敏感值替换掉，日志与审计永不落密码。 */
+function redactSecrets(text: string, secrets: string[]): string {
+  let redacted = text
+  for (const secret of secrets) {
+    if (!secret) continue
+    redacted = redacted.split(secret).join('***')
+  }
+  return redacted
+}
 
 function roots(): string[] {
   return [
@@ -139,7 +159,11 @@ export class CampusService {
       return this.last
     }
     const carrier = this.store.getSettings().campusCarrier
-    const result = await this.run(runner, ['login', credential.username, credential.password, carrier])
+    // 密码绝不进 argv：argv 只留固定动作，凭据走 stdin 单行 JSON。
+    const result = await this.run(runner, ['login'], 30_000, {
+      payload: { mode: 'login', username: credential.username, password: credential.password, carrier },
+      secrets: [credential.password]
+    })
     const online = Boolean(result?.ok && result?.online)
     const next: CampusStatus = {
       online,
@@ -175,12 +199,18 @@ export class CampusService {
     return null
   }
 
-  private run(runner: Runner, args: string[], timeoutMs = 30_000): Promise<CampusScriptResult | null> {
+  private run(
+    runner: Runner,
+    args: string[],
+    timeoutMs = 30_000,
+    input?: CampusRunInput
+  ): Promise<CampusScriptResult | null> {
     return new Promise((resolve) => {
+      const secrets = (input?.secrets ?? []).filter(Boolean)
       const child = spawn(runner.command, [...runner.prefix, ...args], {
         cwd: runner.cwd,
         windowsHide: true,
-        stdio: ['ignore', 'pipe', 'pipe']
+        stdio: ['pipe', 'pipe', 'pipe']
       })
       let stdout = ''
       let stderr = ''
@@ -192,15 +222,28 @@ export class CampusService {
       child.stderr.setEncoding('utf8')
       child.stdout.on('data', (chunk: string) => { stdout += chunk })
       child.stderr.on('data', (chunk: string) => { stderr += chunk })
+      // stdin 管道只承载凭据 JSON；写完立即 end，sidecar 读到 EOF 后开始登录。
+      child.stdin.on('error', () => {})
+      try {
+        if (input?.payload) child.stdin.write(`${JSON.stringify(input.payload)}\n`)
+        child.stdin.end()
+      } catch {
+        // sidecar 提前退出时忽略管道写入错误，真正原因由 close/error 分支上报。
+      }
       child.on('close', (code) => {
         clearTimeout(timer)
         try {
           const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() || ''
-          resolve(JSON.parse(line) as CampusScriptResult)
+          const parsed = JSON.parse(line) as CampusScriptResult
+          resolve({
+            ...parsed,
+            message: parsed.message ? redactSecrets(parsed.message, secrets) : parsed.message
+          })
         } catch {
+          const safeStderr = redactSecrets(stderr.trim(), secrets)
           resolve({
             ok: false,
-            message: code === 0 ? '校园网脚本返回格式异常' : (stderr.trim() || `校园网脚本退出码 ${code}`)
+            message: code === 0 ? '校园网脚本返回格式异常' : (safeStderr || `校园网脚本退出码 ${code}`)
           })
         }
       })

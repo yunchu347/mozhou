@@ -1,6 +1,11 @@
 # -*- coding: utf-8 -*-
-"""校园网登录 CLI（供 ToolHub-v2 后端调用）
-用法: python campus_login.py <account> <password> <carrier> [status]
+"""校园网登录 CLI（供墨舟主进程 / ToolHub-v2 后端调用）
+新协议（推荐）: 启动后从 stdin 读取单行 JSON，密码不经过 argv:
+  {"mode": "login", "username": "...", "password": "...", "carrier": "telecom"}
+  {"mode": "status"}
+兼容旧 CLI:
+  python campus_login.py status
+  python campus_login.py login <account> <password> <carrier>
 carrier: telecom=电信, unicom=联通, mobile=移动
 输出: 单行 JSON {ok, message, online, account, ip, known_online}
 """
@@ -21,6 +26,27 @@ except Exception as e:
     sys.exit(0)
 
 CARRIER_MAP = {'telecom': '校园电信', 'unicom': '校园联通', 'mobile': '校园移动'}
+
+
+def read_stdin_payload():
+    """读取 stdin 的单行 JSON；无输入、TTY 或解析失败时返回 None，回退到 argv。"""
+    try:
+        if sys.stdin.isatty():
+            return None
+        stream = getattr(sys.stdin, 'buffer', None)
+        if stream is not None:
+            text = stream.read().decode('utf-8', 'replace').strip()
+        else:
+            text = (sys.stdin.read() or '').strip()
+    except Exception:
+        return None
+    if not text:
+        return None
+    try:
+        payload = json.loads(text)
+    except Exception:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 def do_query_status():
@@ -55,6 +81,17 @@ def do_login(account, password, carrier_key):
 
 
 if __name__ == '__main__':
+    payload = read_stdin_payload()
+    if payload is not None:
+        mode = str(payload.get('mode') or ('login' if payload.get('username') else 'status'))
+        if mode == 'status':
+            print(json.dumps(do_query_status(), ensure_ascii=False))
+            sys.exit(0)
+        account = str(payload.get('username') or payload.get('account') or '')
+        password = str(payload.get('password') or '')
+        carrier = str(payload.get('carrier') or 'telecom')
+        print(json.dumps(do_login(account, password, carrier), ensure_ascii=False))
+        sys.exit(0)
     if len(sys.argv) < 2:
         print(json.dumps({'ok': False, 'message': '参数不足'}, ensure_ascii=False)); sys.exit(0)
     mode = sys.argv[1]
