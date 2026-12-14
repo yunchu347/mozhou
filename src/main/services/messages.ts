@@ -18,6 +18,7 @@ import { WechatFileBridge } from './bridges/wechat'
 import { TelegramBridge } from './bridges/telegram'
 import { EmailBridge } from './bridges/email'
 import { GenericJsonlBridge } from './bridges/generic'
+import { persistBridgeSnapshot } from './bridges/cursorAck'
 import { MessageWorkerPool } from '../workers/pool'
 
 function cleanDisplayText(text: string, kind: string): string {
@@ -298,7 +299,8 @@ export class MessageService {
     inserted: number
     incoming: Array<{ threadId: string; threadName: string; text: string }>
   } {
-    const persisted = this.store.applyBridgeSnapshot(snapshot, (message) => cleanDisplayText(message.text, message.kind))
+    // 两阶段：applyBridgeSnapshot 的单事务先落消息；成功后 cursorAck 才写 bridge_kv。
+    const persisted = persistBridgeSnapshot(this.store, snapshot, (message) => cleanDisplayText(message.text, message.kind))
 
     // Keep the legacy digest table useful for the dashboard without duplicating
     // the full history. Only the latest message per thread is mirrored.

@@ -19,6 +19,15 @@ export interface BridgeContext {
   workers?: MessageWorkerPool
 }
 
+/**
+ * 适配器待提交的独立游标（bridge_kv 命名空间）。
+ * sync() 只负责产出，真正的写入由 MessageService 在消息落库成功后执行。
+ */
+export interface BridgeCursorCommit {
+  key: string
+  value: unknown
+}
+
 export interface BridgeSnapshot {
   connection: BridgeConnectionStatus
   message: string
@@ -29,6 +38,11 @@ export interface BridgeSnapshot {
   unreadByThread?: Record<string, number>
   /** Incremental cursors to commit with this snapshot. */
   cursors?: MessageSyncCursor[]
+  /**
+   * 两阶段游标：消息事务提交成功后才由 MessageService 写入 bridge_kv。
+   * 没有该字段的桥接保持旧行为（不写独立游标）。
+   */
+  cursorCommit?: BridgeCursorCommit
   /** Non-fatal per-record issues surfaced in MessageSyncResult.errors. */
   errors?: string[]
 }

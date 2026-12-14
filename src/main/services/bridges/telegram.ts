@@ -30,10 +30,11 @@ import {
  *   field). If the token is missing the bridge reports `not-configured` and
  *   never throws, so other platforms keep syncing.
  * - `getUpdates` uses an integer `offset` that must advance past every handled
- *   update to acknowledge it. The offset survives restarts by persisting
- *   `lastOffset` through the store (a namespaced settings key), NOT via the
- *   per-thread message_sync_state table (which is keyed by thread and would be
- *   lost on a first sync with zero new messages).
+ *   update to acknowledge it. The adapter only returns the next offset as
+ *   `cursorCommit`; MessageService writes it to bridge_kv after the message
+ *   transaction succeeds (two-phase ack, at-least-once). It is NOT stored via
+ *   the per-thread message_sync_state table (which is keyed by thread and would
+ *   be lost on a first sync with zero new messages).
  * - Thread ids follow `telegram:private:<chatId>` / `telegram:group:<chatId>`;
  *   groups, supergroups and channels all collapse to `group`/`channel` kinds.
  * - The bot id (from `getMe`) decides send direction: messages whose
@@ -196,14 +197,6 @@ export class TelegramBridge implements MessageBridge {
     return { lastOffset: 0 }
   }
 
-  private saveOffset(offset: PersistedOffset): void {
-    try {
-      this.context.store.setBridgeKv(OFFSET_KEY, offset)
-    } catch {
-      // Persisting the offset must never break a sync.
-    }
-  }
-
   private async call<T>(method: string, params?: Record<string, unknown>): Promise<T> {
     const token = this.token()
     if (!token) throw new Error('未配置 Telegram Bot Token')
@@ -275,10 +268,10 @@ export class TelegramBridge implements MessageBridge {
       (this.tokenFingerprint !== undefined && this.tokenFingerprint !== fingerprint)
     if (tokenRotated) {
       // Token 换过之后旧的 getMe 结果与 offset 都属于上一个 bot：方向判定会错，
-      // getUpdates 也会从旧 offset 空转，所以两者一起清零并重写 bridge kv。
+      // getUpdates 也会从旧 offset 空转，所以两者一起清零；新值随本轮
+      // cursorCommit 在消息落库后提交。
       this.cachedBotId = undefined
       persisted = { lastOffset: 0 }
-      this.saveOffset({ lastOffset: 0, tokenFingerprint: fingerprint })
     }
     this.tokenFingerprint = fingerprint
 
@@ -301,7 +294,6 @@ export class TelegramBridge implements MessageBridge {
       // 兼容旧版本 KV（没有 token 指纹）或指纹丢失的情况：bot id 变了，
       // 说明 token 已换，旧 offset 不能再用于新 bot。
       persisted = { lastOffset: 0 }
-      this.saveOffset({ lastOffset: 0, tokenFingerprint: this.tokenFingerprint, botId })
     }
 
     const isInitial = persisted.lastOffset === 0
@@ -381,12 +373,12 @@ export class TelegramBridge implements MessageBridge {
 
     const nextOffset = maxUpdateId >= 0 ? maxUpdateId + 1 : persisted.lastOffset
     this.lastSyncAt = new Date().toISOString()
-    this.saveOffset({
+    const cursor: PersistedOffset = {
       lastOffset: nextOffset,
       lastSyncAt: this.lastSyncAt,
       tokenFingerprint: this.tokenFingerprint,
       botId
-    })
+    }
 
     // Unread accounting lives in the store: it only counts a message when the
     // thread already existed before this snapshot (existingThreads check) and
@@ -405,7 +397,8 @@ export class TelegramBridge implements MessageBridge {
       message: this.lastMessage,
       threads: Array.from(threads.values()),
       messages,
-      cursors
+      cursors,
+      cursorCommit: { key: OFFSET_KEY, value: cursor }
     }
   }
 

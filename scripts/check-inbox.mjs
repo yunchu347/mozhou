@@ -255,7 +255,10 @@ check('带 BOM 的 JSONL 可解析', inbox.readInboxFile(bomFile, 'feishu').reco
 const generic = readFileSync(join(root, 'src/main/services/bridges/generic.ts'), 'utf8')
 check('generic 使用严格文件扫描', /listInboxFiles/.test(generic))
 check('generic 使用读文件与去重', /readInboxFile/.test(generic) && /dedupeInboxRecords/.test(generic))
-check('generic 持久化按文件游标', /getBridgeKv/.test(generic) && /setBridgeKv/.test(generic))
+check(
+  'generic 按文件游标改为两阶段 cursorCommit',
+  /getBridgeKv/.test(generic) && /cursorCommit/.test(generic) && !/\.setBridgeKv\(/.test(generic)
+)
 check('generic 目录/空文件提示', /目录不存在/.test(generic) && /目录已就绪/.test(generic) && /内容为空/.test(generic))
 
 const bridgeTypes = readFileSync(join(root, 'src/main/services/bridges/types.ts'), 'utf8')

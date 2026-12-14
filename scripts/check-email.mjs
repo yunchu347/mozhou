@@ -43,7 +43,10 @@ check('IMAP 不调用写操作', !/\.(append|messageDelete|messageMove|messageCo
 check('凭据从 vault host=email 读取', /getCredential\(\s*'email'\s*\)/.test(bridge))
 check('桥接不使用 settings 明文密码', !/emailPassword|emailPass\b|settings\.password/i.test(bridge))
 check('SMTP 发送确认硬闸', /options\?\.confirmed\s*!==\s*true/.test(bridge) && /CONFIRM_REQUIRED/.test(bridge))
-check('UID 游标持久化（getBridgeKv/setBridgeKv）', /getBridgeKv<EmailCursor>\(CURSOR_KEY\)/.test(bridge) && /setBridgeKv\(CURSOR_KEY/.test(bridge))
+check(
+  'UID 游标两阶段提交（读取 + cursorCommit）',
+  /getBridgeKv<EmailCursor>\(CURSOR_KEY\)/.test(bridge) && /cursorCommit/.test(bridge) && !/\.setBridgeKv\(/.test(bridge)
+)
 check('UIDVALIDITY 变化重置游标', /uidValidity/.test(bridge) && /cursor\.uidValidity\s*!==\s*uidValidity/.test(bridge))
 check('线程 id 支持 email:private:<address>', /email:private:/.test(bridge))
 check('线程 id 支持 email:system', /'email:system'/.test(bridge))

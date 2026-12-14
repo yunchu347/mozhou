@@ -64,14 +64,6 @@ export class GenericJsonlBridge implements MessageBridge {
     return normalizeInboxCursorState(this.context.store.getBridgeKv<unknown>(this.cursorKey()))
   }
 
-  private saveCursors(state: InboxCursorState): void {
-    try {
-      this.context.store.setBridgeKv(this.cursorKey(), state)
-    } catch {
-      // Cursor persistence must never abort a sync; worst case the next run re-reads.
-    }
-  }
-
   private emptySnapshot(connection: BridgeConnectionStatus, message: string): BridgeSnapshot {
     return {
       connection,
@@ -111,10 +103,12 @@ export class GenericJsonlBridge implements MessageBridge {
       if (result.unchanged) unchangedFiles += 1
       nextFiles[name] = result.cursor
     }
-    // 残余风险（1.12.0 不强行改协议）：游标在 MessageService 把消息写入数据库
-    // 之前就落库；若进程恰好在 saveCursors 与 persist 之间崩溃，本轮已读记录会
-    // 丢到下一次文件变更。彻底修复需要 ack 式两阶段游标，留待 1.13。
-    this.saveCursors({ version: INBOX_CURSOR_VERSION, files: nextFiles })
+    // 两阶段游标：这里只产出待提交值，MessageService 在消息落库成功后才写
+    // bridge_kv。进程在消息提交前后崩溃最多导致重读，由 INSERT OR IGNORE 去重。
+    const cursorCommit = {
+      key: this.cursorKey(),
+      value: { version: INBOX_CURSOR_VERSION, files: nextFiles }
+    }
 
     const deduped = dedupeInboxRecords(records)
     const byThread = new Map<string, InboxRecord[]>()
@@ -206,7 +200,8 @@ export class GenericJsonlBridge implements MessageBridge {
       message,
       threads,
       messages,
-      errors
+      errors,
+      cursorCommit
     }
   }
 
