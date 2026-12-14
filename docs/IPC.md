@@ -92,6 +92,7 @@ type AppResult<T> =
 | `tasks:draft` | `string` | `AssignmentTask \| null` | 60s | 为指定任务生成草稿并执行三审三校 |
 | `tasks:save-draft` | `{ id, text }` | `AssignmentTask \| null` | 20s | 保存用户修订后的作业草稿 |
 | `tasks:submit` | `string` | `AssignmentTask \| null` | 60s | 提交已确认任务并复核回执 |
+| `tasks:open-window` | `string` | `ManualWindowResult` | 60s | 打开人工提交窗口并填入草稿；不要求 approved、不写提交回执、不改任务状态 |
 | `messages:search` | `{ query, platform?, threadId?, limit? }` | `MessageSearchHit[]` | 20s | 跨桥接消息全文检索 |
 | `llbot:status` | 无 | `LlbotStatus` | 10s | 读取 LLBot 运行状态 |
 | `llbot:start` | 无 | `LlbotStatus` | 30s | 启动 LLBot |

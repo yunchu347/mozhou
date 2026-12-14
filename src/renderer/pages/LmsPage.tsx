@@ -30,6 +30,11 @@ function isActive(task: AssignmentTask): boolean {
   return !['submitted', 'skipped', 'expired'].includes(task.status)
 }
 
+/** 附件/视频任务需要上传文件，本版没有接口提交能力，只能走人工窗口或 LMS 页面。 */
+function isManualOnly(task: AssignmentTask): boolean {
+  return task.type === 'file-upload' || task.type === 'video'
+}
+
 export function LmsPage({
   bootstrap,
   syncing,
@@ -41,6 +46,7 @@ export function LmsPage({
   onSkip,
   onDraft,
   onSaveDraft,
+  onOpenManualWindow,
   onSubmit
 }: {
   bootstrap: BootstrapPayload
@@ -53,6 +59,7 @@ export function LmsPage({
   onSkip: (id: string) => void
   onDraft: (id: string) => Promise<void>
   onSaveDraft: (id: string, content: string) => Promise<void>
+  onOpenManualWindow: (id: string) => Promise<void>
   onSubmit: (id: string) => Promise<void>
 }) {
   const active = bootstrap.tasks.filter(isActive)
@@ -142,6 +149,7 @@ export function LmsPage({
                         <span>{displayCourseName(task.courseName)}</span>
                         <span>截止 {task.dueAt ? new Date(task.dueAt).toLocaleString('zh-CN') : '未设置'}</span>
                         <span className={`pill ${task.status === 'awaiting-review' ? 'crimson' : 'gold'}`}>{statusLabel(task)}</span>
+                        {isManualOnly(task) ? <span className="pill crimson">附件/视频 · 仅人工提交</span> : null}
                       </div>
                       {task.reviewPasses.length ? (
                         <div className="review-strip">
@@ -162,13 +170,24 @@ export function LmsPage({
                       ) : null}
                       {task.status === 'awaiting-review' ? (
                         <>
-                          <button className="btn btn-mini btn-jade" onClick={() => onApprove(task.id)}>确认并提交</button>
+                          {isManualOnly(task) ? (
+                            <button className="btn btn-mini btn-jade" onClick={() => void onOpenManualWindow(task.id)}>
+                              打开人工提交窗口
+                            </button>
+                          ) : (
+                            <button className="btn btn-mini btn-jade" onClick={() => onApprove(task.id)}>确认并提交</button>
+                          )}
                           <button className="btn btn-mini btn-ghost" onClick={() => onSkip(task.id)}>跳过</button>
                         </>
                       ) : null}
                       {task.status === 'submitting' ? (
-                        <button className="btn btn-mini btn-ghost" onClick={() => void run('打开提交窗口', () => onSubmit(task.id))}>
+                        <button className="btn btn-mini btn-ghost" onClick={() => void onOpenManualWindow(task.id)}>
                           打开提交窗口
+                        </button>
+                      ) : null}
+                      {isManualOnly(task) && task.draft?.content?.trim() && !['awaiting-review', 'submitting', 'submitted'].includes(task.status) ? (
+                        <button className="btn btn-mini btn-ghost" onClick={() => void onOpenManualWindow(task.id)}>
+                          打开人工提交窗口
                         </button>
                       ) : null}
                     </div>
@@ -196,17 +215,32 @@ export function LmsPage({
                               {busy === '保存并审校' ? '审校中…' : '保存并审校'}
                             </button>
                             {task.status === 'approved' ? (
-                              <button
-                                className="btn btn-mini btn-jade"
-                                disabled={Boolean(busy)}
-                                onClick={() => void run('提交', () => onSubmit(task.id))}
-                              >
-                                {busy === '提交' ? '提交中…' : '提交'}
-                              </button>
+                              isManualOnly(task) ? (
+                                <button
+                                  className="btn btn-mini btn-jade"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void onOpenManualWindow(task.id)}
+                                >
+                                  打开人工提交窗口
+                                </button>
+                              ) : (
+                                <button
+                                  className="btn btn-mini btn-jade"
+                                  disabled={Boolean(busy)}
+                                  onClick={() => void run('提交', () => onSubmit(task.id))}
+                                >
+                                  {busy === '提交' ? '提交中…' : '提交'}
+                                </button>
+                              )
                             ) : null}
                           </div>
                         </div>
                         {task.brief ? <div className="draft-brief">题干：{task.brief.slice(0, 400)}</div> : null}
+                        {isManualOnly(task) ? (
+                          <div className="draft-hint">
+                            附件/视频类任务本版不自动提交：请用「打开人工提交窗口」或直接去 LMS 完成；墨舟不会替你点提交，也不会静默失败。
+                          </div>
+                        ) : null}
                         <textarea
                           className="draft-editor"
                           value={text}

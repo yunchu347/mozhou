@@ -31,6 +31,8 @@ export function canAutoSubmit(task: AssignmentTask, settings: AppSettings): bool
   if (settings.confirmBeforeSubmit !== true) return false
   if (settings.autoSubmitAfterConfirm !== true) return false
   if (task.status !== 'approved') return false
+  // 附件/视频类任务需要上传文件，本版没有自动提交能力，必须走人工窗口。
+  if (task.type === 'file-upload' || task.type === 'video') return false
   if (!isAllPassed(task)) return false
   const content = task.draft?.content?.trim()
   return Boolean(content && content.length > 0)
