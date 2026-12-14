@@ -197,14 +197,26 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 
 ## 通用 JSONL 适配器
 
-飞书、钉钉、邮件、Webhook 这四个预留平台继续共用一个 `GenericJsonlBridge`，不需要先写代码就能验数据。把文件放进 `futureBridgeDir`（默认 `%APPDATA%\墨舟\bridges\inbox`），文件名用 `<platform>-*.jsonl` 或 `<platform>.*.jsonl`：
+飞书、钉钉、邮件、Webhook 这四个预留平台继续共用一个 `GenericJsonlBridge`，不需要先写代码就能验数据。把文件放进 `futureBridgeDir`（默认 `%APPDATA%\墨舟\bridges\inbox`）。
+
+### 目录与文件名
+
+文件名**必须**严格匹配 `<platform>-*.jsonl`（即 `platform-*.jsonl`；`platform` 为小写平台 id，`*` 至少一个字符，允许字母、数字、点、下划线、短横线）：
 
 ```text
 inbox/feishu-2026-12-11.jsonl
 inbox/dingtalk-2026-12-11.jsonl
+inbox/email-2026-12-11.jsonl
+inbox/webhook-2026-12-11.jsonl
 ```
 
-每行一条统一 JSON：
+- 合法：`feishu-2026-12-11.jsonl`、`feishu-a.b_c.jsonl`。
+- 不合法：`feishu.jsonl`、`feishu-.jsonl`、`dingtalk-x.jsonl`（放错平台）、`feishu-x.txt`。
+- 每个适配器只读取本平台前缀；其它平台的 `.jsonl` 会忽略并在状态里提示。
+
+### 行格式与必需字段
+
+每行一条统一 JSON；也接受一行是数组，或 `{ "messages": [...] }` / `{ "items": [...] }` 的批量包装。
 
 ```json
 {
@@ -220,7 +232,51 @@ inbox/dingtalk-2026-12-11.jsonl
 }
 ```
 
-配置了文件的平台会自动从“预留”变成“已接”，消息中心可以直接筛选和查看；没有文件时仍显示“预留”。真正的双向平台再把 `GenericJsonlBridge` 换成专用适配器即可。
+| 字段 | 类型 | 必需 | 说明 |
+| --- | --- | --- | --- |
+| `platform` | string | 是 | 必须等于文件名前缀；`source` 也可作为别名，但两者同时出现时必须一致，不一致整条拒绝（跨平台串号） |
+| `chat_id` | string / number | 是 | 会话 id；兼容 `chatId` / `conversationId` / `channelId` / `roomId` / `threadId` / `userId` |
+| `text` | string | 是 | 消息正文；图片、文件、语音、视频等非文本消息可为空，展示时用对应占位符 |
+| `timestamp` | string / number | 否 | ISO 8601 或 Unix 秒/毫秒；缺省用读取时间 |
+| `is_group` | boolean / 0 / 1 | 否 | 群聊标记；也兼容 `isGroup` / `group` |
+| `direction` | `in` / `out` / `system` | 否 | 缺省 `in`；`is_self` / `is_out` 为 true 时按 `out` |
+| `kind` | string / number | 否 | `text` / `image` / `file` / `audio` / `video` / `link` / `system` / `other`；兼容 `type` / `msg_type` |
+| `sender_name` | string | 否 | 发送人；缺省回退到会话名或会话 id |
+| `sender_id` | string / number | 否 | 发送人 id |
+| `chat_name` | string | 否 | 会话显示名 |
+| `id` | string / number | 否 | 消息幂等键；兼容 `msg_id` / `message_id` / `uuid`。缺失时按“平台 + 文件名 + 行号 + 会话 id + 时间 + 正文”生成稳定 hash |
+
+### 校验、上限与去重
+
+- `INBOX_MAX_FILE_BYTES`：单文件 8 MB；超限整文件跳过并记 `file_too_large`，不会把内容读进内存反复解析。
+- `INBOX_MAX_LINE_BYTES`：单行 256 KB；超限按 `line_too_long` 跳过该行。
+- `INBOX_MAX_TEXT_LENGTH`：单条正文 20000 字符；超限按 `text_too_long` 拒绝该条。
+- `INBOX_MAX_RECORDS_PER_FILE`：单文件单次最多 10000 条；超出记 `record_limit` 并停止后续记录。
+- 必需字段缺失、字段类型错误、`platform` 与文件名不一致，分别记 `missing_*` / `invalid_field_type` / `platform_mismatch`，只跳过该条记录。
+- 损坏行（JSON 解析失败）记 `invalid_json` 后跳过，本轮继续处理其它行和其它文件。
+- 错误摘要只包含 `文件名:行号 [错误码] 字段说明`，**绝不把消息正文写入日志或状态**。
+- 重复 message id 在同一次扫描内去重；数据库 `INSERT OR IGNORE` 再兜底一次，游标回退重读不会产生重复消息。
+
+### 按文件游标
+
+每个平台在 `bridge_kv:generic_inbox_cursor_<platform>` 保存每个文件的 `{ size, mtimeMs, lineCount, offset }`：
+
+- 文件大小与 mtime 都没变化：直接跳过该文件。
+- 文件正常追加：从上次 `lineCount` 之后继续，只解析新行，不重复解析历史。
+- 文件被截断、大小变小或 mtime 变旧：判定游标回退，从第 1 行重新读取。
+- 文件大小不变但 mtime 变化（被整体重写）：同样从头重读，避免漏掉同尺寸替换。
+- 文件末尾没有换行且 JSON 尚不完整：保留为 pending tail，不消费该行，下一轮追加后再解析。
+- 游标只保存文件位置，不含消息正文。
+
+### 状态展示
+
+- 目录不存在、目录里没有本平台文件：`planned`（预留），提示创建目录和 `<platform>-*.jsonl` 命名。
+- 文件存在且解析正常：`connected`（已接入）。
+- 有坏行但仍有有效消息：`degraded`（部分可用），状态文案给出第一条问题摘要。
+- 文件存在但没有任何有效消息且存在错误：`error`（错误）。
+- 空文件不算错误，状态提示“内容为空（0 条记录）”。
+
+配置了文件的平台会自动从“预留”变成“已接入”，消息中心可以直接筛选和查看；没有文件时仍显示“预留”。真正的双向平台再把 `GenericJsonlBridge` 换成专用适配器即可。
 
 ## 新增平台
 
@@ -273,6 +329,7 @@ this.adapters.set('feishu', new FeishuBridge(context))
 ```bash
 node scripts/check-bridges.mjs
 node scripts/check-telegram.mjs
+node scripts/check-inbox.mjs
 ```
 
 输出：
@@ -281,6 +338,7 @@ node scripts/check-telegram.mjs
 - 微信 JSONL 目录是否存在、文件数、有效行数。
 - LLBot 是否可达。
 - Telegram：无 token 时 `[skip]` 并 exit 0；有 token 时只做静态断言（适配器文件、设置键、注册处、offset 持久化、token 不外泄），不外呼真实 Telegram。
+- 通用 JSONL 收件箱：文件名规范、schema 校验、跨平台串号、重复 id、游标回退、超限文件、空文件/空目录、错误不泄露正文。
 
 完整应用自检：
 

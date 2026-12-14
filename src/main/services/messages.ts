@@ -230,6 +230,9 @@ export class MessageService {
         const persisted = this.persist(snapshot)
         totalThreads += snapshot.threads.length
         totalMessages += persisted.inserted
+        for (const bridgeError of snapshot.errors ?? []) {
+          errors.push(`${platformLabel(adapter.platform)}：${bridgeError}`)
+        }
         this.notifyNewMessages(adapter.platform, persisted.incoming)
         const status = await adapter.status()
         this.store.upsertBridgeStatus({
