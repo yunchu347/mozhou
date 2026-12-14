@@ -87,7 +87,8 @@ export class TaskEngine {
   applySync(result: LmsSyncResult): void {
     const existingCount = this.store.listTasks().length
     const known = new Set(this.store.listTasks().map((task) => task.id))
-    for (const task of result.tasks) this.store.upsertTask(task)
+    // 同步结果只补 LMS 元数据；状态、草稿、审校、回执一律以本地为准。
+    for (const task of result.tasks) this.store.mergeSyncedTask(task)
     const fresh = result.tasks.filter((task) => !known.has(task.id))
     if (existingCount > 0 && fresh.length) {
       const first = fresh[0]

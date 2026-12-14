@@ -245,7 +245,8 @@ export class LmsService {
       for (const task of tasksForCourse) taskMap.set(task.id, task)
     }
     const tasks = [...taskMap.values()]
-    for (const task of tasks) this.store.upsertTask(task)
+    // 同步只合并 LMS 元数据，不能把已 approved/awaiting-review 的本地状态冲回 detected。
+    for (const task of tasks) this.store.mergeSyncedTask(task)
     for (const course of courses) {
       const pending = tasks.filter((task) => task.courseId === course.id).length
       if (pending) course.pending = pending

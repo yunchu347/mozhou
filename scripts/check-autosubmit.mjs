@@ -8,8 +8,10 @@
  *  - autoSubmit 的纯函数 verdictFromSubmission / isAllPassed。
  * 这样不再只断言 helper 的字符串，而是断言真正会写库的那条路径。
  */
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
@@ -203,6 +205,32 @@ check('回归文档不再写「796 条未读会话数据」', !/796 条未读会
 check(
   '回归文档把确认表述归到 SettingsPage，LmsPage 为条件式一键确认（N）',
   /SettingsPage 显示「提交前必须由我确认」/.test(docs) && /一键确认（N）/.test(docs)
+)
+
+// --- 10b. LMS 同步只合并元数据：同步路径不得整行覆盖本地流程状态 ---
+const lmsSyncBody = block(lms, 'async sync(options', 'async submitText')
+check(
+  'lms.sync 必须走 mergeSyncedTask，不得整行 upsertTask',
+  /mergeSyncedTask\(/.test(lmsSyncBody) && !/\.upsertTask\(/.test(lmsSyncBody)
+)
+const applySyncBody = block(taskEngine, 'applySync(result: LmsSyncResult)', 'reconcile(seenTaskIds')
+check(
+  'taskEngine.applySync 必须走 mergeSyncedTask，不得整行 upsertTask',
+  /mergeSyncedTask\(/.test(applySyncBody) && !/\.upsertTask\(/.test(applySyncBody)
+)
+check(
+  'taskEngine 六个业务 upsertTask 调用点保持整行语义',
+  (taskEngine.match(/this\.store\.upsertTask\(/g) ?? []).length === 6
+)
+const mergeTaskBody = block(database, 'mergeSyncedTask(task: AssignmentTask)', 'updateTaskPayload(')
+check(
+  'database.mergeSyncedTask 不写 status/review_passes/draft/submission/detected_at',
+  /mergeSyncedTask\(task: AssignmentTask\): void/.test(database) &&
+    !/status\s*=/.test(mergeTaskBody) &&
+    !/review_passes\s*=/.test(mergeTaskBody) &&
+    !/draft\s*=/.test(mergeTaskBody) &&
+    !/submission\s*=/.test(mergeTaskBody) &&
+    !/detected_at\s*=/.test(mergeTaskBody)
 )
 
 // =====================================================================
@@ -592,6 +620,212 @@ check(
   check('运行时：lms 未 confirmed 且无回执返回 unknown', unconfirmedNoReceipt.status === 'unknown')
   const httpFailure = await runSubmit({}, {}, 500)
   check('运行时：lms HTTP 失败返回 failed', httpFailure.status === 'failed')
+}
+
+// --- 16. LMS 同步合并生产路径：已存在任务的流程状态与草稿不得被覆盖 ---
+{
+  const tempRoot = mkdtempSync(join(tmpdir(), 'mozhou-sync-'))
+  const dbModule = loadModule('src/main/services/database.ts', {
+    electron: { app: { getPath: () => tempRoot } },
+    'node:module': { createRequire },
+    'node:path': { join },
+    'node:fs': { mkdirSync },
+    './logger': { logWarn: () => {} }
+  })
+  const store = new dbModule.Store()
+  try {
+    const detectedAt = '2026-01-01T08:00:00.000Z'
+    const passes = [
+      { name: '一审', status: 'passed' },
+      { name: '二校', status: 'passed' },
+      { name: '三审', status: 'passed' }
+    ]
+    const draft = {
+      content: '原始正文不可动',
+      promptExcerpt: '题干',
+      generatedAt: '2026-01-01T08:00:00.000Z',
+      origin: 'llm',
+      edits: 2
+    }
+    store.upsertTask(
+      makeTask({
+        id: 'sync-approved',
+        status: 'approved',
+        detectedAt,
+        reviewPasses: passes,
+        draft,
+        needsUser: true,
+        note: '等你确认',
+        brief: '旧题干',
+        dueAt: '2026-12-31T00:00:00.000Z',
+        submission: {
+          status: 'unknown',
+          message: '旧回执',
+          attemptedAt: '2026-01-02T00:00:00.000Z',
+          channel: 'lms-api'
+        }
+      })
+    )
+    const incoming = {
+      ...makeTask({
+        id: 'sync-approved',
+        status: 'detected',
+        detectedAt: '2026-02-01T00:00:00.000Z',
+        title: '同步后的标题',
+        dueAt: '2027-01-15T00:00:00.000Z',
+        brief: '同步后的题干',
+        url: 'https://lms.ahmu.edu.cn/activity/100'
+      }),
+      reviewPasses: [],
+      draft: undefined,
+      submission: undefined
+    }
+    store.mergeSyncedTask(incoming)
+    const merged = store.listTasks().find((task) => task.id === 'sync-approved')
+    check('运行时：同步后 approved 状态保留', merged?.status === 'approved')
+    check('运行时：同步后草稿正文不变', merged?.draft?.content === '原始正文不可动')
+    check('运行时：同步后 reviewPasses 仍 3 条', merged?.reviewPasses?.length === 3)
+    check('运行时：同步后 detectedAt 不变', merged?.detectedAt === detectedAt)
+    check(
+      '运行时：同步更新 LMS 元数据 title/brief/dueAt/url',
+      merged?.title === '同步后的标题' &&
+        merged?.brief === '同步后的题干' &&
+        merged?.dueAt === '2027-01-15T00:00:00.000Z' &&
+        merged?.url === 'https://lms.ahmu.edu.cn/activity/100'
+    )
+    check(
+      '运行时：同步保留 submission / needsUser / note',
+      merged?.submission?.status === 'unknown' && merged?.needsUser === true && merged?.note === '等你确认'
+    )
+
+    for (const status of ['awaiting-review', 'submitting']) {
+      const id = `sync-${status}`
+      store.upsertTask(makeTask({ id, status, detectedAt, draft: { ...draft, content: `${status}-草稿` } }))
+      store.mergeSyncedTask({
+        ...makeTask({ id, status: 'detected' }),
+        title: `${status}-同步标题`,
+        reviewPasses: [],
+        draft: undefined
+      })
+      const after = store.listTasks().find((task) => task.id === id)
+      check(
+        `运行时：同步后 ${status} 状态与草稿保留`,
+        after?.status === status && after?.draft?.content === `${status}-草稿`
+      )
+    }
+
+    store.mergeSyncedTask({
+      ...makeTask({
+        id: 'sync-new',
+        status: 'detected',
+        detectedAt: '2026-03-01T00:00:00.000Z',
+        title: '全新作业',
+        reviewPasses: []
+      }),
+      draft: undefined
+    })
+    const created = store.listTasks().find((task) => task.id === 'sync-new')
+    check(
+      '运行时：同步新增任务仍为 detected',
+      created?.status === 'detected' && created?.reviewPasses?.length === 0 && !created?.draft
+    )
+
+    const { TaskEngine } = loadModule('src/main/services/taskEngine.ts', {
+      './draft': { DraftService: class {} },
+      './autoSubmit': loadModule('src/main/services/autoSubmit.ts'),
+      './lms': { LmsService: class {} },
+      './notifier': { Notifier: class {} },
+      './database': { Store: class {} }
+    })
+    const engine = new TaskEngine(store, {}, { notify() {} }, () => store.getSettings())
+    engine.applySync({
+      authenticated: true,
+      courses: [],
+      tasks: [
+        {
+          ...makeTask({
+            id: 'sync-approved',
+            status: 'detected',
+            detectedAt: '2026-04-01T00:00:00.000Z',
+            title: '引擎同步标题',
+            reviewPasses: []
+          }),
+          draft: undefined
+        }
+      ],
+      seenTaskIds: store.listTasks().map((task) => task.id)
+    })
+    const afterEngine = store.listTasks().find((task) => task.id === 'sync-approved')
+    check(
+      '运行时：taskEngine.applySync 不覆盖 approved 状态与草稿',
+      afterEngine?.status === 'approved' &&
+        afterEngine?.draft?.content === '原始正文不可动' &&
+        afterEngine?.title === '引擎同步标题'
+    )
+  } finally {
+    store.close()
+    rmSync(tempRoot, { recursive: true, force: true })
+  }
+}
+
+// --- 17. lms.sync 同步路径：只合并元数据，不整行覆盖 ---
+{
+  const electronMock = {
+    BrowserWindow: class {},
+    session: {
+      fromPartition: () => ({ cookies: { get: async () => [] } })
+    }
+  }
+  const merged = []
+  let upserts = 0
+  const storeMock = {
+    getCachedCourses: () => [],
+    getCachedProfile: () => ({ name: '同学', school: '安徽医科大学', source: 'local' }),
+    saveCourses: () => {},
+    saveProfile: () => {},
+    mergeSyncedTask: (task) => merged.push(task),
+    upsertTask: () => {
+      upserts += 1
+    }
+  }
+  const { LmsService } = loadModule('src/main/services/lms.ts', {
+    electron: electronMock,
+    './database': { Store: class {} }
+  })
+  const service = new LmsService(storeMock)
+  service.refreshProfile = async () => storeMock.getCachedProfile()
+  const due = new Date(Date.now() + 86_400_000).toISOString()
+  const queue = [
+    { status: 200, body: { data: [{ id: 1, name: '测试课程' }] } },
+    {
+      status: 200,
+      body: {
+        activities: [
+          { id: 100, type: 'homework', title: '测试作业', end_time: due, description: '题干' }
+        ]
+      }
+    },
+    { status: 200, body: { is_submitted: false } }
+  ]
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async () => {
+    const next = queue.shift() ?? { status: 200, body: {} }
+    return new Response(JSON.stringify(next.body), {
+      status: next.status,
+      headers: { 'content-type': 'application/json' }
+    })
+  }
+  try {
+    const result = await service.sync({ force: true })
+    check('运行时：lms.sync 走 mergeSyncedTask 且不调用 upsertTask', merged.length === 1 && upserts === 0)
+    check(
+      '运行时：lms.sync 新任务仍为 detected',
+      merged[0]?.id === 'lms-1-100' && merged[0]?.status === 'detected'
+    )
+    check('运行时：lms.sync 返回任务清单', result.authenticated === true && result.tasks.length === 1)
+  } finally {
+    globalThis.fetch = originalFetch
+  }
 }
 
 if (failures.length) {
