@@ -102,6 +102,32 @@ export class BackupService {
     return info
   }
 
+  /**
+   * 恢复前的原始文件安全副本：直接复制 db + wal + shm，不经过 store.snapshotTo()。
+   * 数据库损坏（VACUUM INTO 失败）时，这是唯一还能回滚的副本，因此必须在
+   * 恢复任何文件之前无条件生成。
+   */
+  private createEmergencySafety(): BackupInfo | null {
+    const db = this.dbPath()
+    if (!existsSync(db)) return null
+    const dir = this.dir()
+    mkdirSync(dir, { recursive: true })
+    const path = this.nextPath()
+    try {
+      copyFileSync(db, path)
+      for (const suffix of SIDECAR_SUFFIXES) {
+        const sidecar = `${db}${suffix}`
+        if (existsSync(sidecar)) copyFileSync(sidecar, `${path}${suffix}`)
+      }
+    } catch (error) {
+      throw new MozhouError(
+        'INTERNAL_ERROR',
+        `恢复前紧急备份失败：${error instanceof Error ? error.message : String(error)}`
+      )
+    }
+    return this.info(path)
+  }
+
   /** Replace one database file (and any sidecars of the source set) atomically enough for a stopped app. */
   private replaceWith(source: string, destination: string): void {
     for (const suffix of SIDECAR_SUFFIXES) {
@@ -150,14 +176,20 @@ export class BackupService {
     if (!verify.ok) {
       throw new MozhouError('VALIDATION_FAILED', `备份不可用：${verify.reason}`)
     }
+    // 不依赖 SQLite 的原始副本先落地：数据库损坏时 store.snapshotTo() 可能直接失败。
+    const emergency = this.createEmergencySafety()
     let safety: BackupInfo
     try {
       safety = this.create({ prune: false })
     } catch (error) {
-      throw new MozhouError(
-        'INTERNAL_ERROR',
-        `恢复前自动备份失败：${error instanceof Error ? error.message : String(error)}`
-      )
+      if (!emergency) {
+        throw new MozhouError(
+          'INTERNAL_ERROR',
+          `恢复前自动备份失败：${error instanceof Error ? error.message : String(error)}`
+        )
+      }
+      logWarn('backup', '常规安全备份失败，改用 db+wal+shm 原始副本回滚', error)
+      safety = emergency
     }
     await this.hooks.quiesce()
     this.store.close()

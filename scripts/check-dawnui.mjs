@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import ts from 'typescript'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const vendor = join(root, 'src/renderer/vendor/dawnui')
@@ -8,6 +9,28 @@ const out = join(root, 'src/renderer/dawnui')
 const read = (p) => readFileSync(join(root, p), 'utf8')
 const failures = []
 const check = (ok, message) => { if (!ok) failures.push(message) }
+
+function transpile(rel) {
+  return ts.transpileModule(read(rel), {
+    compilerOptions: {
+      module: ts.ModuleKind.CommonJS,
+      target: ts.ScriptTarget.ES2022,
+      esModuleInterop: true
+    },
+    fileName: resolve(root, rel)
+  }).outputText
+}
+
+function loadModule(rel, mocks = {}) {
+  const module = { exports: {} }
+  const require = (specifier) => {
+    if (Object.prototype.hasOwnProperty.call(mocks, specifier)) return mocks[specifier]
+    throw new Error(`unexpected require(${JSON.stringify(specifier)}) in ${rel}`)
+  }
+  const run = new Function('require', 'module', 'exports', '__filename', '__dirname', transpile(rel))
+  run(require, module, module.exports, resolve(root, rel), dirname(resolve(root, rel)))
+  return module.exports
+}
 
 /* ---------- vendor files ---------- */
 const required = [
@@ -90,6 +113,7 @@ for (const id of ['04', '05', '06', '07', '08']) {
 /* ---------- renderer wiring ---------- */
 const app = read('src/renderer/App.tsx')
 check(app.includes('MotionLabPage'), 'App.tsx 未挂载 MotionLabPage')
+check(/setReducedMotion\(reduced\)/.test(app), 'App.tsx 启动/设置变更未同步 setReducedMotion')
 const types = read('src/shared/types.ts')
 check(types.includes("| 'motion'"), "AppPage 缺少 'motion'")
 const sidebar = read('src/renderer/components/Sidebar.tsx')
@@ -103,10 +127,20 @@ const lab = read('src/renderer/dawnui/labMounts.ts')
 const mount = read('src/renderer/dawnui/mount.ts')
 const core = read('src/renderer/vendor/dawnui/core.js')
 const generatedCss = read('src/renderer/dawnui/dawnui.generated.css')
+const set06 = read('src/renderer/vendor/dawnui/set-06.js')
+const kit07 = read('src/renderer/vendor/dawnui/set-07/kit.js')
 
 /* Unmount must release: the mount handle drops its set reference, the lab pool disposes the
    component, and leaving the page disposes every pool/slot mount and stops the clock. */
 check(/dispose\(\)\s*\{[\s\S]*?release\(set\.id\)/.test(mount), 'mount.dispose 未释放 set 引用')
+check(/disposeDawnLiveTree\(root\)/.test(mount), 'mount.dispose 未清理 LIVE 引擎对象')
+check(/data-dawn-live/.test(set06) && /LIVE\.splice/.test(set06), 'set-06 dispose 未从 LIVE 移除')
+check(/data-dawn-live/.test(kit07) && /LIVE\.splice/.test(kit07), 'set-07 dispose 未从 LIVE 移除')
+check(
+  /const ownedTicks = dawn\.ticks\.slice\(tickStart\)/.test(mount) &&
+    /for \(const tick of ownedTicks\)/.test(mount),
+  'mount 未按 tick 对象记录所有权，prune 后会错位'
+)
 check(
   /export function releaseLabMount[\s\S]*?entry\.mounted\?\.dispose\(\)[\s\S]*?entries\.delete\(key\)/.test(lab),
   'releaseLabMount 未在离屏时 dispose 组件'
@@ -143,6 +177,61 @@ check(/timerOwners\.set/.test(runtime) && /timerOwners\.delete/.test(runtime), '
 /* Reduced motion never starts the animation clock. */
 check(/export function startClock\(\): void \{[\s\S]{0,240}?isReducedMotion\(\)\) return/.test(runtime), 'reduction 开启时仍可启动时钟')
 check(/if \(on\) stopClock\(\)[\s\S]{0,80}?else if \(live\.size > 0\) startClock\(\)/.test(runtime), '切换 reduction 未联动时钟')
+
+/* ---------- 运行时：pruneDeadTicks 后 tickStart 不再错位 ---------- */
+{
+  const ticks = []
+  const makeElement = () => ({
+    className: '',
+    children: [],
+    appendChild(child) { this.children.push(child); return child },
+    remove() {},
+    querySelectorAll() { return [] },
+    setAttribute() {}
+  })
+  const host = makeElement()
+  const previousDocument = globalThis.document
+  globalThis.document = { createElement: () => makeElement() }
+  const mockRuntime = {
+    dawn: { ticks, UIM: { sets: [], active: null, building: null } },
+    disposeDawnLiveTree: () => {},
+    pruneDeadTicks: () => {
+      for (let i = ticks.length - 1; i >= 0; i -= 1) if (ticks[i].dead) ticks.splice(i, 1)
+    },
+    release: () => {},
+    retain: () => {},
+    releaseOwner: () => {},
+    SHARED_ENGINE_SETS: new Set(['06', '07']),
+    withOwner: (_owner, fn) => fn()
+  }
+  try {
+    const mountModule = loadModule('src/renderer/dawnui/mount.ts', { './runtime': mockRuntime })
+    const item = {
+      en: '', zh: '', dEn: '', dZh: '',
+      build() {
+        ticks.push({ fn() {}, set: '04', owner: undefined, dead: false })
+        ticks.push({ fn() {}, set: '04', owner: undefined, dead: false })
+      }
+    }
+    const set = { id: '04', name: { en: '', zh: '' }, items: [item] }
+    const first = mountModule.mountDawn(set, 0, host)
+    first.dispose()
+    check('dispose 后自家 tick 被 prune 清空', ticks.length === 0, `剩余 ${ticks.length}`)
+    const second = mountModule.mountDawn(set, 0, host)
+    const third = mountModule.mountDawn(set, 0, host)
+    second.dispose()
+    check(
+      'prune 后 dispose 只标记自己的 tick，不误标别人',
+      ticks.length === 2 && ticks.every((tick) => tick.owner === third.owner && tick.dead !== true),
+      `剩余 ${ticks.length}，owners=${ticks.map((tick) => tick.owner).join(',')}`
+    )
+    third.dispose()
+  } catch (error) {
+    failures.push(`DawnUI tick ownership 运行时断言异常：${error instanceof Error ? error.stack ?? error.message : String(error)}`)
+  } finally {
+    globalThis.document = previousDocument
+  }
+}
 
 if (failures.length) {
   console.error('dawnui assertions FAILED:')

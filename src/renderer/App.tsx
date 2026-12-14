@@ -33,6 +33,7 @@ import { HealthPage } from './pages/HealthPage'
 import { PdfReaderPage } from './pages/PdfReaderPage'
 import { WebWorkspace } from './pages/WebWorkspace'
 import { Onboarding } from './pages/Onboarding'
+import { setReducedMotion } from './dawnui'
 
 export default function App() {
   const [bootstrap, setBootstrap] = useState<BootstrapPayload | null>(null)
@@ -95,7 +96,11 @@ export default function App() {
   }, [refresh])
 
   useEffect(() => {
-    document.documentElement.dataset.reduction = bootstrap?.settings.reduction ? 'true' : 'false'
+    const reduced = bootstrap?.settings.reduction === true
+    document.documentElement.dataset.reduction = reduced ? 'true' : 'false'
+    // DawnUI 组件读的是 uim-rm class 与全局时钟，不只是 dataset；启动与设置变更都要同步，
+    // 否则 MotionLab 离开后仍可能停留在旧的 reduced 状态。
+    setReducedMotion(reduced)
   }, [bootstrap?.settings.reduction])
 
   useEffect(() => {

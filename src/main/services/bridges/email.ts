@@ -43,6 +43,20 @@ const MAX_BODY_CHARS = 6000
 const DEFAULT_IMAP_PORT = 993
 const DEFAULT_SMTP_PORT = 465
 
+/**
+ * 计算 UID 游标的推进位置：遇到第一封解析失败邮件就停在它前一个 UID，
+ * 后面的邮件留到下一轮重试，不能把失败 UID 永久跳过。
+ */
+export function advanceUidCursor(
+  baseUid: number,
+  rows: ReadonlyArray<{ uid: number; ok: boolean }>,
+  pageEndUid: number
+): { lastUid: number; blockedUid: number | null } {
+  const failed = rows.find((row) => !row.ok)
+  if (failed) return { lastUid: Math.max(baseUid, failed.uid - 1), blockedUid: failed.uid }
+  return { lastUid: Math.max(baseUid, pageEndUid), blockedUid: null }
+}
+
 interface EmailCursor {
   uidValidity: string
   lastUid: number
@@ -283,18 +297,18 @@ export class EmailBridge implements MessageBridge {
           : Math.max(1, maxUid - INITIAL_LIMIT + 1)
         let lastUid = cursor.lastUid
         let parsedFailures = 0
+        let blockedUid: number | null = null
         let page = 0
 
         while (startUid <= maxUid && page < MAX_PAGES_PER_SYNC) {
           const endUid = Math.min(maxUid, startUid + FETCH_PAGE - 1)
           const rows = await this.fetchPage(client, startUid, endUid)
-          // 即使这一页的邮件在服务器上已删除，也推进 UID 游标，避免每次同步
-          // 都从同一个空洞开始重扫。
-          lastUid = Math.max(lastUid, endUid)
+          let firstFailedUid: number | null = null
           for (const row of rows) {
             if (!row.source) {
               parsedFailures += 1
-              continue
+              firstFailedUid = row.uid
+              break
             }
             try {
               const parsed = await simpleParser(row.source)
@@ -306,7 +320,8 @@ export class EmailBridge implements MessageBridge {
               const counterpart = isOut ? firstAddress(parsed.to) : from
               if (!counterpart.address) {
                 parsedFailures += 1
-                continue
+                firstFailedUid = row.uid
+                break
               }
               const kindForThread: MessageThread['kind'] = 'private'
               const threadId = `email:private:${counterpart.address}`
@@ -344,7 +359,20 @@ export class EmailBridge implements MessageBridge {
               }))
             } catch {
               parsedFailures += 1
+              firstFailedUid = row.uid
             }
+          }
+          const advanced = advanceUidCursor(
+            lastUid,
+            rows.map((row) => ({ uid: row.uid, ok: firstFailedUid === null || row.uid < firstFailedUid })),
+            endUid
+          )
+          // 即使这一页的邮件在服务器上已删除，也推进 UID 游标，避免每次同步
+          // 都从同一个空洞开始重扫；有失败项时只推进到失败 UID 的前一个。
+          lastUid = advanced.lastUid
+          if (advanced.blockedUid !== null) {
+            blockedUid = advanced.blockedUid
+            break
           }
           startUid = endUid + 1
           page += 1
@@ -352,7 +380,7 @@ export class EmailBridge implements MessageBridge {
 
         if (parsedFailures > 0) {
           const now = new Date().toISOString()
-          const text = `有 ${parsedFailures} 封邮件解析失败，已跳过；可稍后手动同步重试`
+          const text = `有 ${parsedFailures} 封邮件解析失败，游标停在 UID ${blockedUid ?? '未知'} 之前，未跳过；修复或稍后同步会自动重试`
           threads.set('email:system', buildSystemThread(text, now, this.bridgeId))
           messages.push(buildMessage({
             platform: this.platform,

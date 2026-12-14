@@ -51,6 +51,7 @@ const packageJson = JSON.parse(read('package.json'))
 check('LmsSyncResult 必须有 complete 字段', /complete\?:\s*boolean/.test(types))
 check('LmsSyncResult 必须保留 errors 明细', /errors\?:\s*string\[\]/.test(types))
 check('lms.sync 必须按错误数计算 complete', /complete:\s*errors\.length === 0/.test(lmsSource))
+check('activities=[] 不得记成同步错误', !/活动列表为空（200）/.test(lmsSource))
 check(
   'taskEngine.applySync 必须按 complete 拦住 reconcile',
   /result\.complete !== true/.test(taskEngine) && /同步不完整，未对账/.test(taskEngine)
@@ -190,6 +191,23 @@ const future = new Date(Date.now() + 86_400_000).toISOString()
   )
 }
 
+{
+  // 合法的空活动列表：课程存在但当前没有作业，complete 必须为 true。
+  const service = makeService()
+  const result = await withFetch(
+    async (input) => {
+      const url = String(input)
+      if (url.endsWith('/api/my-courses')) return json({ data: [{ id: 1, name: '空课程' }] })
+      return json({ activities: [] })
+    },
+    () => service.sync({ force: true })
+  )
+  check(
+    'activities=[]：complete=true 且无错误',
+    result.complete === true && (result.errors?.length ?? 0) === 0 && result.tasks.length === 0
+  )
+}
+
 // ---------- 3. taskEngine.applySync 不完整时不得对账 ----------
 function makeTask(overrides = {}) {
   return {
@@ -253,6 +271,41 @@ try {
     '不完整同步：审计写明未对账',
     audits.length === 1 && audits[0].detail.includes('同步不完整，未对账')
   )
+  // 同一错误指纹连续刷：10 分钟内只写一条，避免 30 秒一次同步刷屏。
+  engine.applySync({
+    authenticated: true,
+    courses: [],
+    tasks: [],
+    seenTaskIds: [],
+    complete: false,
+    errors: ['课程「测试课程」活动列表返回 500'],
+    message: '同步不完整'
+  })
+  const throttled = store.listAuditLogs({ action: 'task.sync.incomplete', limit: 10 })
+  check('同一错误指纹 10 分钟内只记一条审计', throttled.length === 1, `实际 ${throttled.length}`)
+  engine.applySync({
+    authenticated: true,
+    courses: [],
+    tasks: [],
+    seenTaskIds: [],
+    complete: false,
+    errors: ['另一种错误'],
+    message: '同步不完整'
+  })
+  const changed = store.listAuditLogs({ action: 'task.sync.incomplete', limit: 10 })
+  check('错误指纹变化恢复记审计', changed.length === 2, `实际 ${changed.length}`)
+
+  // approved 任务仍在同步结果中时必须保持 approved（merge 不重置本地状态）。
+  engine.applySync({
+    authenticated: true,
+    courses: [],
+    tasks: [makeTask({ id: 'keep-approved', status: 'detected', dueAt: future })],
+    seenTaskIds: ['keep-approved', 'keep-submitting'],
+    complete: true,
+    errors: [],
+    message: '完整'
+  })
+  check('approved 任务正常对账后保持 approved', statusOf('keep-approved') === 'approved')
 
   // 对照：complete=true 时对账必须恢复运行，避免一刀切把功能关死。
   engine.applySync({

@@ -12,6 +12,7 @@ export function CampusPage({
   reconnecting: boolean
 }) {
   const status: CampusStatus = bootstrap.campus
+  const autoLogin = bootstrap.settings.autoLogin === true
   return (
     <>
       <div className="page-header">
@@ -19,7 +20,7 @@ export function CampusPage({
           <div className="eyebrow">CAMPUS NETWORK</div>
           <h1 className="page-title">校园网</h1>
           <div className="page-subtitle">
-            墨舟每 5 秒探测一次网络状态，连续掉线 15 秒后自动重登。账号密码保存于 Windows 加密库，不写日志和数据库。
+            墨舟每 5 秒探测一次网络状态{autoLogin ? '，连续掉线 15 秒后自动重登' : '，自动重登已关闭，仅在掉线后提示'}。账号密码保存于 Windows 加密库，不写日志和数据库。
           </div>
         </div>
         <div className="header-actions">
@@ -55,7 +56,7 @@ export function CampusPage({
           {status.ip ? <div className="status-line"><span>内网 IP</span><span className="mono">{status.ip}</span></div> : null}
           <div className="status-line"><span>最近检查</span><span className="mono">{status.lastCheck ? new Date(status.lastCheck).toLocaleTimeString('zh-CN') : '尚未检查'}</span></div>
           <div className="status-line"><span>连续失败</span><span className={`pill ${status.consecutiveFailures > 0 ? 'crimson' : 'jade'}`}>{status.consecutiveFailures} 次</span></div>
-          <div className="status-line"><span>自动重登</span><span className="pill jade">已启用</span></div>
+          <div className="status-line"><span>自动重登</span><span className={`pill ${autoLogin ? 'jade' : 'stone'}`}>{autoLogin ? '已启用' : '已关闭'}</span></div>
         </div>
 
         <div className="card card-pad">
@@ -72,7 +73,9 @@ export function CampusPage({
                 ? '凭据已保存；自动重登当前关闭，可在「设置 → 校园网凭据」中开启。'
                 : status.online
                   ? `当前已在线：${status.account ?? '校园网账号'}。如果要在掉线后自动重登，请到「设置 → 校园网凭据」把账号密码保存到本机加密库。`
-                  : '首次使用请到「设置 → 校园网凭据」填写账号、密码和运营商。保存后墨舟会尝试登录并持续守护；如果连续掉线 15 秒，会自动重登。'}
+                  : autoLogin
+                    ? '首次使用请到「设置 → 校园网凭据」填写账号、密码和运营商。保存后墨舟会尝试登录并持续守护；如果连续掉线 15 秒，会自动重登。'
+                    : '首次使用请到「设置 → 校园网凭据」填写账号、密码和运营商；自动重登当前关闭，可在设置中开启。'}
           </div>
           <div style={{ height: 14 }} />
           <div className="status-line"><span>凭据状态</span><span className={`pill ${status.configured ? 'jade' : 'crimson'}`}>{status.configured ? '已保存' : '未保存'}</span></div>

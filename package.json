@@ -54,7 +54,8 @@
       "!node_modules/**/*"
     ],
     "asarUnpack": [
-      "out/main/messageWorker.js"
+      "out/main/messageWorker.js",
+      "out/main/chunks/**"
     ],
     "extraResources": [
       {

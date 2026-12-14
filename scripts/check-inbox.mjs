@@ -84,6 +84,21 @@ check('畸形 JSON 行被跳过', malformedCodes.includes('invalid_json'))
 check('缺少必需字段被拒绝', malformedCodes.includes('missing_chat_id'))
 check('有效记录仍被读取', malformed.records.length === 2, `records=${malformed.records.length}`)
 check('错误信息不包含消息正文', !JSON.stringify(malformed.issues).includes('SECRET_TEXT_SHOULD_NOT_LEAK'))
+check(
+  '解析失败行不推进游标（只到最后一个连续成功行）',
+  malformed.cursor.lineCount === 1,
+  `lineCount=${malformed.cursor.lineCount}`
+)
+check('解析失败项标记 retry 供 UI 提示', malformed.issues.some((issue) => issue.retry === true))
+
+// 修复坏行后从原游标重读，后续记录必须能补回来（不能永久跳过）。
+const repairedFile = join(tempDir(), 'feishu-repaired.jsonl')
+writeJsonl(repairedFile, [
+  { ...base, id: 'm1' },
+  { ...base, id: 'm2', text: '修复后的消息' }
+])
+const repairedRead = inbox.readInboxFile(repairedFile, 'feishu', malformed.cursor)
+check('修复坏行后游标继续推进并读到后续记录', repairedRead.records.some((record) => record.messageId.includes('m2')) && repairedRead.cursor.lineCount === 2)
 
 const missingTextFile = join(tempDir(), 'feishu-no-text.jsonl')
 writeJsonl(missingTextFile, [{ platform: 'feishu', chat_id: 'c1' }])

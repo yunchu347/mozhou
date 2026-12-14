@@ -46,7 +46,31 @@ export function resolveLmsSubmitUrl(template: string, activityId: number): strin
 export function isAllowedLmsNavigation(raw: string): boolean {
   try {
     const url = new URL(raw)
-    return url.protocol === 'https:' && url.hostname.toLowerCase() === 'lms.ahmu.edu.cn'
+    if (url.protocol !== 'https:') return false
+    if (url.hostname.toLowerCase() !== 'lms.ahmu.edu.cn') return false
+    // 与提交端点保持一致：非默认端口和 URL 内嵌账号都属于越权形态。
+    if (url.port && url.port !== '443') return false
+    if (url.username || url.password) return false
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * LMS 提交窗口的导航白名单：除 LMS 同源外，只额外放行学校统一身份认证
+ * （authserver.ahmu.edu.cn）的 https 只读登录跳转，避免会话过期时窗口空白。
+ * 其他外部域一律拒绝，且认证页只允许导航，不允许注入或提交。
+ */
+export function isAllowedLmsDraftNavigation(raw: string): boolean {
+  if (isAllowedLmsNavigation(raw)) return true
+  try {
+    const url = new URL(raw)
+    if (url.protocol !== 'https:') return false
+    if (url.hostname.toLowerCase() !== 'authserver.ahmu.edu.cn') return false
+    if (url.port && url.port !== '443') return false
+    if (url.username || url.password) return false
+    return true
   } catch {
     return false
   }
