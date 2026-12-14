@@ -653,7 +653,7 @@ export function SettingsPage({
                 <div className="bridge-settings-row" key={status.platform}>
                   <span className={`bridge-dot ${status.online ? 'online' : status.connection === 'error' ? 'error' : ''}`} />
                   <span><strong>{status.name}</strong><small>{status.adapter} · {status.threadCount} 会话 / {status.messageCount} 条</small></span>
-                  <span className={`pill ${status.online ? 'jade' : status.connection === 'error' ? 'crimson' : 'gold'}`}>{status.connection === 'connected' ? '在线' : status.connection === 'degraded' ? '部分' : status.connection === 'configured' ? '待数据' : status.connection === 'not-configured' ? '未配置' : '离线'}</span>
+                  <span className={`pill ${status.online ? 'jade' : status.connection === 'error' ? 'crimson' : 'gold'}`}>{status.connection === 'connected' ? '在线' : status.connection === 'degraded' ? '部分' : status.connection === 'configured' ? '待数据' : status.connection === 'not-configured' ? '未配置' : status.connection === 'error' ? '错误' : '离线'}</span>
                 </div>
               ))}
             </div>

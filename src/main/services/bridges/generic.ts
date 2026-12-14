@@ -1,25 +1,24 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { app } from 'electron'
 import type {
+  BridgeConnectionStatus,
   BridgeStatus,
   ChatMessage,
   ChatPlatform,
-  MessageKind,
   MessageThread
 } from '../../../shared/messaging'
 import { BRIDGE_PLATFORMS, platformMeta } from '../../../shared/messaging'
 import type { BridgeContext, BridgeSnapshot, MessageBridge } from './types'
+import { buildMessage, buildThread, isUrgentText } from './helpers'
 import {
-  asArray,
-  asRecord,
-  buildMessage,
-  buildThread,
-  firstText,
-  isUrgentText,
-  stableId,
-  toIso
-} from './helpers'
+  dedupeInboxRecords,
+  formatInboxIssue,
+  listInboxFiles,
+  normalizeInboxCursorState,
+  readInboxFile,
+  INBOX_CURSOR_VERSION
+} from './inbox'
+import type { InboxCursorState, InboxFileCursor, InboxIssue, InboxRecord } from './inbox'
 
 function defaultInboxDir(): string {
   return join(app.getPath('userData'), 'bridges', 'inbox')
@@ -30,105 +29,19 @@ function resolveInboxDir(context: BridgeContext): string {
   return configured ? resolve(configured) : defaultInboxDir()
 }
 
-function normalizeKind(value: unknown, text: string): MessageKind {
-  const raw = String(value ?? '').toLowerCase()
-  if (raw.includes('image') || raw === '2') return 'image'
-  if (raw.includes('file') || raw === '3') return 'file'
-  if (raw.includes('audio') || raw.includes('voice') || raw === '4') return 'audio'
-  if (raw.includes('video') || raw === '5') return 'video'
-  if (raw.includes('link') || raw.includes('card') || raw === '10') return 'link'
-  if (raw.includes('system') || raw === '8') return 'system'
-  if (text.startsWith('[图片]')) return 'image'
-  if (text.startsWith('[文件]')) return 'file'
-  if (text.startsWith('[音频]') || text.startsWith('[语音]')) return 'audio'
-  if (text.startsWith('[视频]')) return 'video'
-  return text ? 'text' : 'other'
+interface InboxSyncSummary {
+  connection: BridgeConnectionStatus
+  fileCount: number
+  emptyFiles: number
+  recordCount: number
+  threadCount: number
+  messageCount: number
+  duplicateCount: number
+  issueCount: number
+  message: string
 }
 
-interface GenericRecord {
-  chatId: string
-  chatName: string
-  group: boolean
-  senderId?: string
-  senderName: string
-  direction: 'in' | 'out' | 'system'
-  kind: MessageKind
-  text: string
-  createdAt: string
-  messageId: string
-}
-
-function parseRecord(raw: Record<string, unknown>, platform: ChatPlatform, index: number): GenericRecord | null {
-  const recordPlatform = firstText(raw.platform, raw.source).toLowerCase()
-  if (recordPlatform && recordPlatform !== platform) return null
-  const chatId = firstText(
-    raw.chat_id,
-    raw.chatId,
-    raw.conversation_id,
-    raw.conversationId,
-    raw.channel_id,
-    raw.channelId,
-    raw.room_id,
-    raw.roomId,
-    raw.thread_id,
-    raw.threadId,
-    raw.user_id,
-    raw.userId
-  )
-  if (!chatId) return null
-  const group = Boolean(
-    raw.is_group ??
-    raw.isGroup ??
-    raw.group ??
-    raw.room_id ??
-    raw.roomId ??
-    String(raw.chat_type ?? raw.chatType ?? raw.conversation_type ?? '').toLowerCase().match(/group|channel|server/)
-  )
-  const text = firstText(raw.text, raw.content, raw.message, raw.body, raw.summary)
-  const directionValue = String(raw.direction ?? '').toLowerCase()
-  const isOut = Boolean(raw.is_self ?? raw.isSelf ?? raw.is_out ?? raw.isOut ?? raw.from_self ?? raw.fromSelf)
-  const direction = directionValue === 'out' || isOut ? 'out' : directionValue === 'system' ? 'system' : 'in'
-  const senderName = direction === 'out'
-    ? '我'
-    : firstText(raw.sender_name, raw.senderName, raw.sender, raw.author, raw.from_name, raw.fromName, raw.nickname, chatId)
-  const createdAt = toIso(raw.timestamp ?? raw.time ?? raw.created_at ?? raw.createdAt ?? raw.message_time ?? raw.messageTime)
-  const messageId = firstText(raw.id, raw.msg_id, raw.msgId, raw.message_id, raw.messageId, raw.uuid) ||
-    stableId(platform, chatId, createdAt, text, index)
-  return {
-    chatId,
-    chatName: firstText(raw.chat_name, raw.chatName, raw.conversation_name, raw.conversationName, raw.channel_name, raw.channelName, raw.room_name, raw.roomName, raw.title, senderName, chatId),
-    group,
-    senderId: firstText(raw.sender_id, raw.senderId, raw.from_id, raw.fromId, raw.user_id),
-    senderName,
-    direction,
-    kind: normalizeKind(raw.kind ?? raw.type ?? raw.msg_type ?? raw.msgType, text),
-    text: text || '[非文本消息]',
-    createdAt,
-    messageId
-  }
-}
-
-function readRecords(file: string, platform: ChatPlatform): GenericRecord[] {
-  const lines = readFileSync(file, 'utf8').split(/\r?\n/).filter((line) => line.trim())
-  const records: GenericRecord[] = []
-  for (let index = 0; index < lines.length; index += 1) {
-    try {
-      const parsed = JSON.parse(lines[index]) as unknown
-      const candidates = Array.isArray(parsed)
-        ? parsed
-        : asArray(asRecord(parsed).messages ?? asRecord(parsed).items).length
-          ? asArray(asRecord(parsed).messages ?? asRecord(parsed).items)
-          : [parsed]
-      for (const candidate of candidates) {
-        const record = parseRecord(asRecord(candidate), platform, index)
-        if (record) records.push(record)
-      }
-    } catch {
-      // ignore trailing / corrupted lines; exporters often append atomically
-    }
-  }
-  return records
-}
+const MAX_REPORTED_ISSUES = 40
 
 export class GenericJsonlBridge implements MessageBridge {
   readonly platform: ChatPlatform
@@ -136,37 +49,73 @@ export class GenericJsonlBridge implements MessageBridge {
   readonly read = true
   readonly write = false
   private lastSyncAt?: string
+  private lastSummary?: InboxSyncSummary
 
   constructor(private readonly context: BridgeContext, platform: ChatPlatform) {
     this.platform = platform
     this.bridgeId = `${platform}-jsonl`
   }
 
-  private files(): string[] {
-    const dir = resolveInboxDir(this.context)
-    if (!existsSync(dir)) return []
-    const prefix = this.platform
-    return readdirSync(dir)
-      .filter((name) => name.toLowerCase().endsWith('.jsonl'))
-      .filter((name) => name.toLowerCase().startsWith(`${prefix}-`) || name.toLowerCase().startsWith(`${prefix}.`))
-      .map((name) => join(dir, name))
+  private cursorKey(): string {
+    return `generic_inbox_cursor_${this.platform}`
+  }
+
+  private loadCursors(): InboxCursorState {
+    return normalizeInboxCursorState(this.context.store.getBridgeKv<unknown>(this.cursorKey()))
+  }
+
+  private saveCursors(state: InboxCursorState): void {
+    try {
+      this.context.store.setBridgeKv(this.cursorKey(), state)
+    } catch {
+      // Cursor persistence must never abort a sync; worst case the next run re-reads.
+    }
+  }
+
+  private emptySnapshot(connection: BridgeConnectionStatus, message: string): BridgeSnapshot {
+    return {
+      connection,
+      online: connection === 'connected' || connection === 'degraded',
+      message,
+      threads: [],
+      messages: [],
+      errors: []
+    }
   }
 
   async sync(): Promise<BridgeSnapshot> {
-    const files = this.files()
-    if (!files.length) {
-      return {
-        connection: 'planned',
-        online: false,
-        message: `${platformMeta(this.platform).name} 暂无 JSONL 输入`,
-        threads: [],
-        messages: []
-      }
+    const dir = resolveInboxDir(this.context)
+    const listing = listInboxFiles(dir, this.platform)
+    if (!listing.exists) {
+      return this.emptySnapshot('planned', `通用桥接目录不存在：${dir}；请创建目录后放入 ${this.platform}-*.jsonl`)
     }
-    const records: GenericRecord[] = []
-    for (const file of files.slice(-24)) records.push(...readRecords(file, this.platform))
-    const byThread = new Map<string, GenericRecord[]>()
-    for (const record of records) {
+    if (!listing.files.length) {
+      const message = listing.ignored.length
+        ? `目录内有 ${listing.ignored.length} 个 .jsonl 文件，但文件名不符合 ${this.platform}-*.jsonl：${dir}`
+        : `目录已就绪，但没有 ${this.platform}-*.jsonl 文件：${dir}`
+      return this.emptySnapshot('planned', message)
+    }
+
+    const cursors = this.loadCursors()
+    const records: InboxRecord[] = []
+    const issues: InboxIssue[] = []
+    const nextFiles: Record<string, InboxFileCursor> = {}
+    let emptyFiles = 0
+    let unchangedFiles = 0
+
+    for (const name of listing.files) {
+      const result = readInboxFile(join(dir, name), this.platform, cursors.files[name])
+      records.push(...result.records)
+      issues.push(...result.issues)
+      if (result.empty) emptyFiles += 1
+      if (result.unchanged) unchangedFiles += 1
+      nextFiles[name] = result.cursor
+    }
+    this.saveCursors({ version: INBOX_CURSOR_VERSION, files: nextFiles })
+
+    const deduped = dedupeInboxRecords(records)
+    const byThread = new Map<string, InboxRecord[]>()
+    for (const record of deduped.records) {
       const list = byThread.get(record.chatId) ?? []
       list.push(record)
       byThread.set(record.chatId, list)
@@ -201,35 +150,96 @@ export class GenericJsonlBridge implements MessageBridge {
         }))
       }
     }
+
+    let connection: BridgeConnectionStatus
+    if (!deduped.records.length) {
+      connection = issues.length
+        ? 'error'
+        : unchangedFiles === listing.files.length
+          ? 'connected'
+          : 'degraded'
+    } else {
+      connection = issues.length ? 'degraded' : 'connected'
+    }
+
+    let message: string
+    if (!deduped.records.length && issues.length) {
+      message = `通用 JSONL 读取失败：${formatInboxIssue(issues[0])}${issues.length > 1 ? `（共 ${issues.length} 条问题）` : ''}`
+    } else if (!deduped.records.length) {
+      if (unchangedFiles === listing.files.length) {
+        message = `通用 JSONL 已接入 ${listing.files.length} 个文件（本轮无新增消息）`
+      } else {
+        const names = listing.files.slice(0, 3).join('、')
+        message = `已发现 ${listing.files.length} 个文件，但内容为空（0 条记录）：${names}${listing.files.length > 3 ? ' 等' : ''}`
+      }
+    } else {
+      message = `通用 JSONL 已载入 ${listing.files.length} 个文件 / ${threads.length} 个会话 / ${deduped.records.length} 条消息`
+      if (deduped.duplicates) message += `（去重 ${deduped.duplicates} 条重复消息）`
+      if (issues.length) message += `；${issues.length} 条问题：${formatInboxIssue(issues[0])}`
+      if (emptyFiles) message += `；${emptyFiles} 个空文件`
+    }
+
     this.lastSyncAt = new Date().toISOString()
+    this.lastSummary = {
+      connection,
+      fileCount: listing.files.length,
+      emptyFiles,
+      recordCount: deduped.records.length,
+      threadCount: threads.length,
+      messageCount: messages.length,
+      duplicateCount: deduped.duplicates,
+      issueCount: issues.length,
+      message
+    }
+
+    const errors = issues.slice(0, MAX_REPORTED_ISSUES).map(formatInboxIssue)
+    if (issues.length > MAX_REPORTED_ISSUES) {
+      errors.push(`另有 ${issues.length - MAX_REPORTED_ISSUES} 条问题未展开`)
+    }
+
     return {
-      connection: 'connected',
-      online: true,
-      message: `${platformMeta(this.platform).name} JSONL 已载入 ${threads.length} 个会话`,
+      connection,
+      online: connection === 'connected' || connection === 'degraded',
+      message,
       threads,
-      messages
+      messages,
+      errors
     }
   }
 
   async status(): Promise<BridgeStatus> {
-    const files = this.files()
     const dir = resolveInboxDir(this.context)
+    const listing = listInboxFiles(dir, this.platform)
     const descriptor = BRIDGE_PLATFORMS.find((item) => item.id === this.platform)
-    const connection: BridgeStatus['connection'] = files.length ? 'connected' : 'planned'
+    let connection: BridgeConnectionStatus
+    let message: string
+    if (!listing.exists) {
+      connection = 'planned'
+      message = `通用桥接目录不存在：${dir}；请创建目录后放入 ${this.platform}-*.jsonl`
+    } else if (!listing.files.length) {
+      connection = 'planned'
+      message = listing.ignored.length
+        ? `目录内有 ${listing.ignored.length} 个 .jsonl 文件，但文件名不符合 ${this.platform}-*.jsonl：${dir}`
+        : `目录已就绪，但没有 ${this.platform}-*.jsonl 文件：${dir}`
+    } else if (this.lastSummary) {
+      connection = this.lastSummary.connection
+      message = this.lastSummary.message
+    } else {
+      connection = 'connected'
+      message = `已发现 ${listing.files.length} 个 ${this.platform}-*.jsonl 文件，等待同步`
+    }
     return {
       platform: this.platform,
       name: platformMeta(this.platform).name,
       adapter: '通用 JSONL 适配器',
       connection,
-      online: files.length > 0,
+      online: listing.files.length > 0 && connection !== 'planned' && connection !== 'error',
       read: true,
       write: false,
-      message: files.length
-        ? `通用 JSONL 已发现 ${files.length} 个文件`
-        : `把 ${this.platform}-*.jsonl 放进 ${dir}`,
+      message,
       lastSyncAt: this.lastSyncAt,
-      threadCount: 0,
-      messageCount: 0,
+      threadCount: this.lastSummary?.threadCount ?? 0,
+      messageCount: this.lastSummary?.messageCount ?? 0,
       planned: connection === 'planned',
       setupHint: descriptor?.setupHint ?? '按统一 JSON 结构写入 JSONL 文件即可接入。'
     }

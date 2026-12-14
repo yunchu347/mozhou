@@ -311,7 +311,7 @@ export function MessagesPage({
             >
               <i />
               <span>{status.name}</span>
-              <em>{status.connection === 'connected' ? '在线' : status.connection === 'degraded' ? '部分可用' : status.connection === 'configured' ? '待数据' : '离线'}</em>
+              <em>{status.connection === 'connected' ? '在线' : status.connection === 'degraded' ? '部分可用' : status.connection === 'configured' ? '待数据' : status.connection === 'error' ? '错误' : '离线'}</em>
             </button>
           ))}
           {!activeStatuses.length ? <span className="bridge-strip-note">尚未配置桥接，去设置里接入 QQ 或微信。</span> : null}

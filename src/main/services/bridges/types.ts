@@ -27,6 +27,8 @@ export interface BridgeSnapshot {
   unreadByThread?: Record<string, number>
   /** Incremental cursors to commit with this snapshot. */
   cursors?: MessageSyncCursor[]
+  /** Non-fatal per-record issues surfaced in MessageSyncResult.errors. */
+  errors?: string[]
 }
 
 export interface MessageBridge {
