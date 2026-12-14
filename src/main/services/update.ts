@@ -1,10 +1,10 @@
 import { app, shell } from 'electron'
 import { createHash } from 'node:crypto'
-import { createReadStream, createWriteStream, existsSync, mkdirSync, statSync, unlinkSync } from 'node:fs'
-import { join } from 'node:path'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type { UpdateInfo } from '../../shared/contracts'
 import { isAllowedUpdateApiUrl, isAllowedUpdateDownloadUrl, isAllowedUpdatePageUrl } from '../security'
-import { logWarn } from './logger'
+import { logInfo, logWarn } from './logger'
 
 /**
  * 更新源是公开的 releases-only 仓库：任何人无需凭据即可检查与下载。
@@ -50,6 +50,30 @@ function installerAsset(assets: ReleaseAsset[]): ReleaseAsset | undefined {
   return assets.find((asset) => /^Mozhou-Setup-[\d.]+\.exe$/i.test(asset.name))
 }
 
+const INSTALLER_NAME = /^Mozhou-Setup-(\d+(?:\.\d+)*)\.exe$/i
+
+function compareVersions(left: string, right: string): number {
+  const a = parseVersion(left)
+  const b = parseVersion(right)
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const diff = (a[i] ?? 0) - (b[i] ?? 0)
+    if (diff !== 0) return diff
+  }
+  return 0
+}
+
+function installerVersion(name: string): string | undefined {
+  return INSTALLER_NAME.exec(name)?.[1]
+}
+
+function removeInstaller(path: string): void {
+  try {
+    unlinkSync(path)
+  } catch {
+    // Windows 上安装包可能正被占用；下次启动或用户手动清理即可。
+  }
+}
+
 function sha256File(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha256')
@@ -69,6 +93,18 @@ export class UpdateService {
   private progress?: DownloadProgress
   private downloadedPath?: string
   private downloadedVersion?: string
+  /** 下载完成时记录的 SHA256，安装前必须重新计算并与之比对。 */
+  private downloadedDigest?: string
+
+  constructor() {
+    // 能启动到新版本，说明上一轮安装已经落地；此时再清理旧版本安装包，避免过早删除。
+    try {
+      const moved = this.cleanupOldInstallers(app.getVersion())
+      if (moved.length) logInfo('update', '启动后清理旧安装包', moved)
+    } catch (error) {
+      logWarn('update', '启动后清理旧安装包失败', error)
+    }
+  }
 
   getProgress(): DownloadProgress | undefined {
     return this.progress
@@ -180,6 +216,9 @@ export class UpdateService {
   async download(): Promise<DownloadProgress> {
     const dir = join(app.getPath('userData'), 'downloads')
     mkdirSync(dir, { recursive: true })
+    this.downloadedPath = undefined
+    this.downloadedVersion = undefined
+    this.downloadedDigest = undefined
     this.progress = { phase: 'downloading', received: 0, total: 0 }
     try {
       const payload = await this.fetchRelease()
@@ -235,6 +274,7 @@ export class UpdateService {
       }
       this.downloadedPath = target
       this.downloadedVersion = (payload.tag_name ?? '').replace(/^v/i, '')
+      this.downloadedDigest = digest.toLowerCase()
       this.progress = { phase: 'ready', received: size, total: size, path: target }
       return this.progress
     } catch (error) {
@@ -248,11 +288,76 @@ export class UpdateService {
   async install(): Promise<string> {
     const path = this.downloadedPath
     if (!path || !existsSync(path)) throw new Error('还没有下载好的安装包')
-    const digest = await sha256File(path)
-    if (!digest) throw new Error('安装包校验失败')
+    if (!this.downloadedDigest) {
+      removeInstaller(path)
+      this.downloadedPath = undefined
+      throw new Error('缺少下载时的 SHA256 记录，安装包已删除')
+    }
+    const digest = (await sha256File(path)).toLowerCase()
+    if (!digest || digest !== this.downloadedDigest) {
+      removeInstaller(path)
+      this.downloadedPath = undefined
+      this.downloadedDigest = undefined
+      throw new Error('安装包 SHA256 复核失败，已删除')
+    }
     const error = await shell.openPath(path)
     if (error) throw new Error(`启动安装包失败：${error}`)
+    const keepVersion = this.downloadedVersion ?? app.getVersion()
+    try {
+      const moved = this.cleanupOldInstallers(keepVersion)
+      if (moved.length) logInfo('update', '旧安装包已移入 downloads/old', moved)
+    } catch (cleanupError) {
+      logWarn('update', '旧安装包清理失败', cleanupError)
+    }
     setTimeout(() => app.quit(), 1500)
     return path
+  }
+
+  /**
+   * 只清理“已安装版本之外”的旧 installer.exe：先列出清单，再移入 downloads/old，
+   * 文件仍可恢复。待安装包（downloadedPath）与同版本/更新版本的包一律保留。
+   */
+  cleanupOldInstallers(keepVersion: string): string[] {
+    const dir = join(app.getPath('userData'), 'downloads')
+    if (!existsSync(dir)) return []
+    const listed: string[] = []
+    for (const name of readdirSync(dir)) {
+      const version = installerVersion(name)
+      if (!version) continue
+      if (compareVersions(version, keepVersion) >= 0) continue
+      const full = join(dir, name)
+      if (this.downloadedPath && resolve(full) === resolve(this.downloadedPath)) continue
+      listed.push(name)
+    }
+    if (!listed.length) return []
+    // 先清单：日志里能查到准备清理哪些包，出问题可追溯。
+    logInfo('update', '旧安装包清理清单', listed)
+    const batch = new Date().toISOString().replace(/[:.]/g, '-')
+    const archiveDir = join(dir, 'old', batch)
+    mkdirSync(archiveDir, { recursive: true })
+    const moved: string[] = []
+    for (const name of listed) {
+      const from = join(dir, name)
+      const to = join(archiveDir, name)
+      try {
+        renameSync(from, to)
+        moved.push(name)
+      } catch (error) {
+        // 正在运行的安装包无法移动，跳过而不是强行删除。
+        logWarn('update', `旧安装包清理失败：${name}`, error)
+      }
+    }
+    if (moved.length) {
+      try {
+        writeFileSync(
+          join(archiveDir, 'manifest.json'),
+          JSON.stringify({ cleanedAt: new Date().toISOString(), keepVersion, moved }, null, 2),
+          'utf8'
+        )
+      } catch (error) {
+        logWarn('update', '旧安装包清理清单写入失败', error)
+      }
+    }
+    return moved
   }
 }

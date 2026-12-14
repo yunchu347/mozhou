@@ -13,19 +13,17 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "build:dawnui": "node scripts/build-dawnui.mjs",
-    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-ipc-docs.mjs && node scripts/check-bridges.mjs && node scripts/check-telegram.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs && node scripts/check-update.mjs && node scripts/check-records.mjs && node scripts/check-autosubmit.mjs && node scripts/check-pdf.mjs && node scripts/check-audit.mjs && node scripts/check-email.mjs && node scripts/check-inbox.mjs",
-    "dist": "electron-vite build && electron-builder --win nsis",
+    "test": "node scripts/check-catalog.mjs && node scripts/check-contracts.mjs && node scripts/check-ipc-docs.mjs && node scripts/check-bridges.mjs && node scripts/check-telegram.mjs && node scripts/check-release.mjs && node scripts/check-capabilities.mjs && node scripts/check-timetable.mjs && node scripts/check-security.mjs && node scripts/check-dawnui.mjs && node scripts/check-update.mjs && node scripts/check-records.mjs && node scripts/check-autosubmit.mjs && node scripts/check-pdf.mjs && node scripts/check-audit.mjs && node scripts/check-email.mjs && node scripts/check-inbox.mjs && node scripts/check-package.mjs",
+    "dist": "electron-vite build && node scripts/check-package.mjs && electron-builder --win nsis && node scripts/check-package.mjs",
     "release": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release.ps1"
   },
   "dependencies": {
     "@fluentui/react-components": "^9.72.0",
     "@fluentui/react-icons": "^2.0.300",
-    "electron-updater": "^6.3.9",
     "imapflow": "^2.12.2",
     "mailparser": "^3.15.4",
     "nodemailer": "^10.6.6",
     "pdfjs-dist": "6.5.438",
-    "piscina": "5.4.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
   },
@@ -52,12 +50,10 @@
       "out/**/*",
       "resources/**/*",
       "package.json",
-      "node_modules/piscina/**/*",
-      "node_modules/@napi-rs/nice/**/*"
+      "!node_modules/**/*"
     ],
     "asarUnpack": [
-      "out/main/messageWorker.js",
-      "node_modules/@napi-rs/nice/**/*"
+      "out/main/messageWorker.js"
     ],
     "extraResources": [
       {

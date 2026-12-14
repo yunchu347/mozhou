@@ -98,6 +98,14 @@ if ($unpackedVersion -ne $version) {
   Fail "unpacked version mismatch: expected $version, got $unpackedVersion"
 }
 
+Write-Step "Generate SHA256SUMS.txt from final installer"
+$installerSha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+$sumsPath = Join-Path $releaseDir "SHA256SUMS.txt"
+$sumLine = "$installerSha256  $([System.IO.Path]::GetFileName($installer))"
+Set-Content -LiteralPath $sumsPath -Value $sumLine -Encoding ascii
+Write-Host "sha256: $installerSha256"
+Write-Host "sums: $sumsPath"
+
 Write-Step "Silent install to $installDir"
 $install = Start-Process -FilePath $installer -ArgumentList "/S" -Wait -PassThru
 if ($install.ExitCode -ne 0) { Fail "installer exit code $($install.ExitCode)" }
@@ -125,7 +133,7 @@ try {
   Start-Process -FilePath "ie4uinit.exe" -ArgumentList "-show" -Wait -WindowStyle Hidden -ErrorAction SilentlyContinue
 } catch { }
 
-$installerHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $installer).Hash
+$installerHash = $installerSha256
 $state = [ordered]@{
   version = $version
   installer = $installer
