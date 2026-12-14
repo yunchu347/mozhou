@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { PdfEntry, PdfListResult } from '../../shared/types'
+import type { PdfEntry, PdfListResult, PdfSearchHit, PdfSearchResult } from '../../shared/types'
 import { AppIcon } from '../icons'
 
 function formatSize(bytes: number): string {
@@ -24,6 +24,10 @@ export function PdfReaderPage({ onError }: { onError: (message: string) => void 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [openingId, setOpeningId] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [searching, setSearching] = useState(false)
+  const [search, setSearch] = useState<PdfSearchResult | null>(null)
+  const [openingHit, setOpeningHit] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     setLoading(true)
@@ -65,6 +69,32 @@ export function PdfReaderPage({ onError }: { onError: (message: string) => void 
     }
   }
 
+  const runSearch = async () => {
+    const keyword = query.trim()
+    if (!keyword) return
+    setSearching(true)
+    try {
+      const result = await window.mozhou.searchPdfs(keyword)
+      setSearch(result)
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  const openHit = async (hit: PdfSearchHit) => {
+    setOpeningHit(`${hit.path}#${hit.page}`)
+    try {
+      const result = await window.mozhou.openPdfAt(hit.path, hit.page)
+      if (!result.opened) onError(result.reason === 'canceled' ? '已取消打开' : (result.reason ?? '未能打开该 PDF'))
+    } catch (err) {
+      onError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setOpeningHit(null)
+    }
+  }
+
   const items = data?.items ?? []
   const roots = data?.roots ?? []
 
@@ -86,6 +116,76 @@ export function PdfReaderPage({ onError }: { onError: (message: string) => void 
             <AppIcon name="document" /> 打开其他 PDF
           </button>
         </div>
+      </div>
+
+      <div className="card card-pad">
+        <div className="card-head">
+          <div>
+            <div className="card-title">全文检索</div>
+            <div className="card-note">
+              从下载目录的 PDF 中提取文本并建立本地索引；扫描件没有文本层时会明确提示，不会假装搜到。
+            </div>
+          </div>
+          {search ? <span className="pill jade">{search.hits.length} 条命中</span> : null}
+        </div>
+        <div className="pdf-search-row">
+          <input
+            className="input pdf-search-input"
+            value={query}
+            placeholder="输入关键词，至少 1 个字（中文 3 字以上走 trigram 索引）"
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void runSearch()
+            }}
+          />
+          <button className="btn btn-jade" onClick={() => void runSearch()} disabled={searching || !query.trim()}>
+            <AppIcon name="search" /> {searching ? '检索中…' : '搜索'}
+          </button>
+        </div>
+
+        {search ? (
+          <div className="pdf-search-result">
+            <div className="card-note">
+              已索引 {search.indexed} 份 PDF；扫描件 {search.scanned} 份
+              {search.skipped.length ? `；${search.skipped.length} 份无法检索` : ''}
+            </div>
+            {search.skipped.length ? (
+              <ul className="pdf-skip-list">
+                {search.skipped.map((item) => (
+                  <li key={item.path} className="pdf-skip-item">
+                    <span className="pdf-name">{item.name}</span>
+                    <span className="pill">{item.message}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            {search.hits.length === 0 ? (
+              <div className="empty">没有命中。换个关键词，或确认目标 PDF 有文本层。</div>
+            ) : (
+              <ul className="pdf-list">
+                {search.hits.map((hit) => (
+                  <li key={`${hit.path}#${hit.page}`} className="pdf-row">
+                    <button
+                      className="pdf-open pdf-hit"
+                      onClick={() => void openHit(hit)}
+                      disabled={openingHit !== null}
+                      title={`${hit.path}（第 ${hit.page} 页）`}
+                    >
+                      <span className="pdf-icon" aria-hidden="true"><AppIcon name="document" /></span>
+                      <span className="pdf-meta">
+                        <span className="pdf-name">{hit.name}</span>
+                        <span className="pdf-sub mono">第 {hit.page} 页 · {hit.snippet}</span>
+                      </span>
+                      <span className="pdf-action pill">
+                        {openingHit === `${hit.path}#${hit.page}` ? '打开中…' : '跳到该页'}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        ) : null}
       </div>
 
       <div className="card card-pad">

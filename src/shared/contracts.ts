@@ -12,6 +12,7 @@ import type {
   NotificationItem,
   PdfListResult,
   PdfOpenResult,
+  PdfSearchResult,
   UserProfile
 } from './types'
 import type {
@@ -124,7 +125,9 @@ export const IPC = {
 
   pdfList: 'pdf:list',
   pdfOpen: 'pdf:open',
-  pdfPick: 'pdf:pick'
+  pdfPick: 'pdf:pick',
+  pdfSearch: 'pdf:search',
+  pdfOpenAt: 'pdf:openAt'
 } as const
 
 export type IpcChannel = (typeof IPC)[keyof typeof IPC]
@@ -365,4 +368,6 @@ export interface AppApi {
   listPdfs: () => Promise<PdfListResult>
   openPdf: (path: string) => Promise<PdfOpenResult>
   pickPdf: () => Promise<PdfOpenResult>
+  searchPdfs: (query: string, limit?: number) => Promise<PdfSearchResult>
+  openPdfAt: (path: string, page: number) => Promise<PdfOpenResult>
 }

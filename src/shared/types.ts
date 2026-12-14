@@ -303,3 +303,31 @@ export interface PdfOpenResult {
   path?: string
   reason?: string
 }
+
+/** PDF 文本提取状态：ok=有文本层；no_text_layer=扫描件；其余是明确失败。 */
+export type PdfTextState = 'ok' | 'no_text_layer' | 'oversized' | 'encrypted' | 'corrupt' | 'error'
+
+/** 索引时被跳过/失败的 PDF，UI 用它解释「为什么搜不到这份」。 */
+export interface PdfIndexStateItem {
+  path: string
+  name: string
+  state: PdfTextState
+  message: string
+}
+
+/** `pdf:search` 的一条命中：文件 + 页码 + 摘要。 */
+export interface PdfSearchHit {
+  path: string
+  name: string
+  page: number
+  snippet: string
+}
+
+/** `pdf:search` 返回：命中、索引概况与无文本层/失败清单。 */
+export interface PdfSearchResult {
+  query: string
+  hits: PdfSearchHit[]
+  indexed: number
+  scanned: number
+  skipped: PdfIndexStateItem[]
+}

@@ -103,6 +103,8 @@ type AppResult<T> =
 | `pdf:list` | 无 | `PdfListResult` | 20s | 列出下载目录中的可读 PDF |
 | `pdf:open` | `string` | `PdfOpenResult` | 20s | 在应用内只读窗口打开 PDF |
 | `pdf:pick` | 无 | `PdfOpenResult` | 20s | 通过文件对话框选择并打开 PDF |
+| `pdf:search` | `{ query: string; limit?: number }` | `PdfSearchResult` | 120s | 提取 PDF 文本并做 FTS5 全文检索 |
+| `pdf:openAt` | `{ path: string; page: number }` | `PdfOpenResult` | 20s | 在应用内只读窗口打开 PDF 并跳到指定页 |
 
 ## 安全边界
 

@@ -4412,3 +4412,9 @@ select.input:focus {
 .pdf-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pdf-sub { color: var(--muted); font-size: 12px; }
 .pdf-action { flex: 0 0 auto; }
+.pdf-search-row { display: flex; gap: 10px; margin-top: 12px; align-items: center; }
+.pdf-search-input { flex: 1; min-width: 0; }
+.pdf-search-result { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pdf-skip-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pdf-skip-item { display: flex; align-items: center; gap: 10px; justify-content: space-between; font-size: 13px; }
+.pdf-hit .pdf-sub { white-space: normal; line-height: 1.5; }
