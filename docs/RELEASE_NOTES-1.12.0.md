@@ -17,6 +17,16 @@
 ## 已知限制
 
 - 邮件真实 IMAP / SMTP 收发需用户配置授权码后验证；无凭据时检查脚本跳过真实连接并 exit 0。
-- 附件 / 视频类作业不自动提交，只走人工窗口。
+- 附件 / 视频类作业不自动提交，只走人工窗口；LMS 无 `lmsSubmitEndpoint` 时点提交只打开 LMS 首页，需人工导航到具体作业页粘贴草稿。
 - 真实 LMS 同步与提交端点尚未逐门课程验证；未配置端点时按人工窗口处理并记 unknown。
-- 本版只落版本号与文档，未运行 `release.ps1`、未生成 1.12.0 安装包。
+- 消息中心邮件筛选空态文案只提示 QQ/微信桥接，未提示邮件（待改）。
+- PDF 扫描件无文本层，全文检索无命中（数据层面）。
+
+## 发布产物（1.12.0）
+
+- 安装包：`release/Mozhou-Setup-1.12.0.exe`，348,620,999 字节（332.47 MB）。
+- SHA256：`25FC4109758969863F9FA45608DB701E8F796A9730D9E929E29375955A399028`（与 `release/SHA256SUMS.txt`、`release/installed.json` 一致）。
+- `release/installed.json`：`version = 1.12.0`，`installerSha256` 与实包一致。
+- 安装版 FileVersion / ProductVersion：1.12.0 / 1.12.0.0；主窗口标题「墨舟」已拉起。
+- 构建时间：2026/12/14 12:37:51。
+- 14 页 CUA 真机验收 14/14 PASS（报告 `tmp/qa-cua-1.12.0/REPORT.md`）。
