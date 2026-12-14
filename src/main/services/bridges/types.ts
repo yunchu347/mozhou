@@ -14,6 +14,8 @@ export interface BridgeContext {
   store: Store
   getSettings: () => AppSettings
   getToken: (host: string) => string | undefined
+  /** 读取完整凭据（账号 + 密码/授权码）；只允许 CredentialVault 提供。 */
+  getCredential: (host: string) => { username: string; password: string } | null
   workers?: MessageWorkerPool
 }
 
@@ -40,7 +42,7 @@ export interface MessageBridge {
   syncIntervalSec?(): number
   sync(): Promise<BridgeSnapshot>
   status(): Promise<BridgeStatus>
-  sendText?(thread: MessageThread, text: string): Promise<ChatMessage>
+  sendText?(thread: MessageThread, text: string, options?: { confirmed?: boolean }): Promise<ChatMessage>
   dispose?(): Promise<void> | void
 }
 

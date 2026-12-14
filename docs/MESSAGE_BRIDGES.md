@@ -2,7 +2,7 @@
 
 ## 目标
 
-消息中心把 QQ、微信、Telegram 和未来的飞书 / 钉钉 / 邮件 / 通用 Webhook 统一到一套会话与消息模型里。界面只认 `MessageThread` 和 `ChatMessage`，不关心底层是 OneBot、SQLite 还是 JSONL。
+消息中心把 QQ、微信、Telegram、邮件和未来的飞书 / 钉钉 / 通用 Webhook 统一到一套会话与消息模型里。界面只认 `MessageThread` 和 `ChatMessage`，不关心底层是 OneBot、SQLite、IMAP 还是 JSONL。
 
 ```
 MessagePage
@@ -14,8 +14,9 @@ MessageService (main)
   │     ├── QqOneBotBridge  → LLBot OneBot 11 HTTP
   │     └── QqLocalBridge   → QQ NT index.sqlite
   ├── WechatFileBridge      → WeChatWatcher JSONL
-  └── TelegramBridge        → Telegram Bot API long polling
-  └── 预留适配器（飞书 / 钉钉 / 邮件 / Webhook，走 GenericJsonlBridge）
+  ├── TelegramBridge        → Telegram Bot API long polling
+  ├── EmailBridge           → IMAP 只读收信 / SMTP 确认发送
+  └── 预留适配器（飞书 / 钉钉 / Webhook，走 GenericJsonlBridge）
   ↕
 Store (SQLite)
   message_threads / chat_messages / bridge_state
@@ -195,9 +196,50 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 
 `getMe` / `getUpdates` 任一失败都返回 `connection: 'error'`，`message` 只给安全摘要（不回显 token）；Threads/Messages 置空，不阻断其它适配器。
 
+## 邮件适配器
+
+`EmailBridge` 使用 `imapflow` 只读拉取 INBOX，用 `mailparser` 解析邮件正文与附件，用 `nodemailer` 通过 SMTP 发信。邮件永远不会被标记已读、移动或删除。
+
+### 凭据
+
+- 邮箱账号与授权码只存 Windows DPAPI 加密库，host id 固定为 `email`：username 是邮箱地址，password 是 IMAP/SMTP 授权码。
+- `settings` 只存服务器参数（host / port / TLS / 发件人 / 确认开关），不存密码或授权码。
+- 未保存凭据时 `status()` 返回 `not-configured`，`sync()` 返回空快照且不影响其它平台。
+
+### 设置键
+
+| 键 | 默认 | 说明 |
+| --- | --- | --- |
+| `emailBridgeEnabled` | `false` | 关闭时桥接状态为「未配置」，不发起网络请求 |
+| `emailImapHost` | `''` | IMAP 服务器，例如 `imap.qq.com` |
+| `emailImapPort` | `993` | IMAP 端口（1–65535） |
+| `emailImapSecure` | `true` | true = 隐式 TLS（993）；false = STARTTLS（143） |
+| `emailSmtpHost` | `''` | SMTP 服务器，例如 `smtp.qq.com` |
+| `emailSmtpPort` | `465` | SMTP 端口（1–65535） |
+| `emailSmtpSecure` | `true` | true = SMTPS（465）；false = STARTTLS（587） |
+| `emailFrom` | `''` | 发件人地址；留空使用凭据库里的邮箱账号 |
+| `emailConfirmBeforeSend` | `true` | 发送前弹人工确认；后端无论如何都要求 `confirmed=true` |
+
+### 收信逻辑
+
+- **只读**：`getMailboxLock('INBOX', { readOnly: true })`，不调用 `append` / `messageDelete` / `messageMove` / `messageFlagsAdd` 等写接口。
+- **UID 游标**：`bridge_kv` 的 `email_bridge_cursor` 保存 `uidValidity`、`lastUid`、`accountFingerprint`；`UIDVALIDITY` 或账号指纹变化时从最近 80 封重新回填。
+- **分页**：首次回填最多 80 封；增量按 UID 每页 50 封，单次最多 4 页，剩余邮件留给下一轮同步。
+- **会话 id**：普通邮件为 `email:private:<对方地址>`；解析失败等系统提示为 `email:system`。
+- **方向**：发件地址等于凭据账号则为 `out`，否则为 `in`；主题写在正文首行，正文截断到 6000 字符。
+- **幂等**：优先使用 RFC `Message-ID` 作为消息 externalId；缺失时回退 `uid:<UID>`。
+- **失败**：IMAP 认证/网络失败返回 `connection: 'error'`，message 只给安全摘要（认证失败/连接超时/无法连接），不打印密码或授权码。
+
+### 发送与确认
+
+- `EmailBridge.sendText()` 在 `options.confirmed !== true` 时直接抛 `CONFIRM_REQUIRED`，不存在静默发送路径。
+- 消息中心对邮件会话弹出确认框，展示收件人与主题；用户点「确认发送」才带 `confirmed=true` 调用 IPC。
+- SMTP 发信使用 `emailFrom`（或账号地址）作为 From，主题取正文第一行（最多 120 字符），正文原样发送。
+- 发送成功后返回的 `out` 消息由 `MessageService` 落库，和收信使用同一套 `ChatMessage` 模型。
+
 ## 通用 JSONL 适配器
 
-飞书、钉钉、邮件、Webhook 这四个预留平台继续共用一个 `GenericJsonlBridge`，不需要先写代码就能验数据。把文件放进 `futureBridgeDir`（默认 `%APPDATA%\墨舟\bridges\inbox`）。
+飞书、钉钉、Webhook 这三个预留平台继续共用一个 `GenericJsonlBridge`，不需要先写代码就能验数据。把文件放进 `futureBridgeDir`（默认 `%APPDATA%\墨舟\bridges\inbox`）。
 
 ### 目录与文件名
 
@@ -206,7 +248,6 @@ messages(id, msg_id, chat_kind, chat_id, ts, sender_uid, sender_qq,
 ```text
 inbox/feishu-2026-12-11.jsonl
 inbox/dingtalk-2026-12-11.jsonl
-inbox/email-2026-12-11.jsonl
 inbox/webhook-2026-12-11.jsonl
 ```
 
@@ -313,7 +354,7 @@ this.adapters.set('feishu', new FeishuBridge(context))
 | 飞书 | 开放平台事件订阅 + tenant_access_token | 回调校验 `encrypt_key`，事件去重靠 `event_id` |
 | 钉钉 | Stream 模式 | 机器人 Client ID / Secret，回调消息按 `conversationId` 分会话 |
 | Telegram | Bot API long polling（**已实现** `TelegramBridge`） | `getUpdates` offset 持久化，按 `chat.id` 分会话 |
-| 邮件 | IMAP + SMTP | 邮件用 `message-id` 做幂等；发送前人工确认 |
+| 邮件 | IMAP 只读 + SMTP（**已实现** `EmailBridge`） | `message-id` 幂等、UID 游标持久化、发送前人工确认 |
 | Webhook | JSONL / HTTP | 统一 JSON 结构，直接把文件放进 `futureBridgeDir` |
 
 ## 安全边界
@@ -330,6 +371,7 @@ this.adapters.set('feishu', new FeishuBridge(context))
 node scripts/check-bridges.mjs
 node scripts/check-telegram.mjs
 node scripts/check-inbox.mjs
+node scripts/check-email.mjs
 ```
 
 输出：
@@ -339,6 +381,7 @@ node scripts/check-inbox.mjs
 - LLBot 是否可达。
 - Telegram：无 token 时 `[skip]` 并 exit 0；有 token 时只做静态断言（适配器文件、设置键、注册处、offset 持久化、token 不外泄），不外呼真实 Telegram。
 - 通用 JSONL 收件箱：文件名规范、schema 校验、跨平台串号、重复 id、游标回退、超限文件、空文件/空目录、错误不泄露正文。
+- 邮件：静态断言 IMAP 只读锁、vault host=email、UID 游标、发送确认与参数校验；无 `MOZHOU_EMAIL_USER` / `MOZHOU_EMAIL_PASS` 时跳过真实 IMAP 连接并 exit 0。
 
 完整应用自检：
 

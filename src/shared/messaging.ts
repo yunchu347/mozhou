@@ -167,12 +167,12 @@ export const BRIDGE_PLATFORMS: BridgePlatformDescriptor[] = [
   {
     id: 'email',
     name: '邮件',
-    adapter: 'IMAP / SMTP',
-    description: '聚合学校邮箱与个人邮箱的未读邮件，发送前需要人工确认。',
+    adapter: 'IMAP 只读 / SMTP 确认发送',
+    description: '通过 IMAP 只读拉取最近邮件，SMTP 发送前必须人工确认；账号与授权码只存本地加密凭据库。',
     read: true,
     write: true,
-    planned: true,
-    setupHint: '预留：先把 inbox/email-*.jsonl 放进通用桥接目录即可验收，再接 IMAP。'
+    planned: false,
+    setupHint: '在设置中填写 IMAP/SMTP 服务器并保存邮箱账号与授权码，开启邮件桥接。'
   },
   {
     id: 'webhook',

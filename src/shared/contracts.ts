@@ -139,6 +139,7 @@ export type AppErrorCode =
   | 'SIDECAR_MISSING'
   | 'NOT_CONFIGURED'
   | 'NOT_FOUND'
+  | 'CONFIRM_REQUIRED'
   | 'FORM_SCHEMA_FAILED'
   | 'SUBMIT_FAILED'
   | 'SUBMIT_UNKNOWN'
@@ -331,7 +332,7 @@ export interface AppApi {
   markMessageThreadRead: (threadId: string) => Promise<MessageThreadView | null>
   markAllMessageThreadsRead: (platform?: ChatPlatform) => Promise<MessageThreadView[]>
   setMessageThreadFlags: (threadId: string, flags: { pinned?: boolean; muted?: boolean }) => Promise<MessageThreadView | null>
-  sendMessage: (threadId: string, text: string) => Promise<ChatMessage>
+  sendMessage: (threadId: string, text: string, confirmed?: boolean) => Promise<ChatMessage>
   syncMessages: () => Promise<MessageSyncResult>
   getBridgeStatuses: () => Promise<BridgeStatus[]>
   searchMessages: (query: string, options?: { platform?: ChatPlatform; threadId?: string; limit?: number }) => Promise<MessageSearchHit[]>

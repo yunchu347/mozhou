@@ -218,6 +218,20 @@ export interface AppSettings {
   telegramPollIntervalSec: number
   /** getUpdates 长轮询超时秒数（Telegram 侧 long poll timeout） */
   telegramPollTimeoutSec: number
+  /** 邮件桥接开关；IMAP/SMTP 账号与授权码只存 Windows DPAPI 凭据库（host=email） */
+  emailBridgeEnabled: boolean
+  emailImapHost: string
+  emailImapPort: number
+  /** true = 隐式 TLS（通常 993）；false = STARTTLS（通常 143） */
+  emailImapSecure: boolean
+  emailSmtpHost: string
+  emailSmtpPort: number
+  /** true = SMTPS（通常 465）；false = STARTTLS（通常 587） */
+  emailSmtpSecure: boolean
+  /** 发件人显示地址；留空使用 CredentialVault 里的邮箱账号 */
+  emailFrom: string
+  /** 发送前是否弹人工确认；后端无论如何都要求 confirmed=true */
+  emailConfirmBeforeSend: boolean
   messageSyncIntervalSec: number
   messageRetentionDays: number
   cnkiEntry: string

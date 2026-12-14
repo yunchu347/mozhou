@@ -109,6 +109,8 @@ const SETTING_KEYS = new Set<keyof AppSettings>([
   'notifyToast', 'confirmBeforeSubmit', 'qqBridgeMode', 'qqBridgeUrl', 'qqLocalIndexPath',
   'wechatBridgeEnabled', 'wechatOutputDir', 'futureBridgeDir', 'messageSyncIntervalSec',
   'telegramBridgeEnabled', 'telegramPollIntervalSec', 'telegramPollTimeoutSec',
+  'emailBridgeEnabled', 'emailImapHost', 'emailImapPort', 'emailImapSecure',
+  'emailSmtpHost', 'emailSmtpPort', 'emailSmtpSecure', 'emailFrom', 'emailConfirmBeforeSend',
   'messageRetentionDays', 'cnkiEntry', 'campusCarrier', 'reduction', 'onboardingDone',
   'launchAtLogin', 'startMinimized', 'closeToTray', 'semesterStartDate', 'sectionTimes',
   'llbotAutoStart', 'llbotExecutablePath', 'llbotWebUiUrl', 'llbotKeepRunningOnExit',
@@ -195,12 +197,42 @@ export function validateSettingsPatch(value: unknown): Partial<AppSettings> {
         patch.messageRetentionDays = Math.round(number)
         break
       }
+      case 'emailImapPort':
+      case 'emailSmtpPort': {
+        const number = Number(rawValue)
+        if (!Number.isFinite(number) || number < 1 || number > 65535) {
+          throw new MozhouError('VALIDATION_FAILED', '邮件服务器端口必须在 1 到 65535 之间')
+        }
+        patch[rawKey] = Math.round(number)
+        break
+      }
+      case 'emailImapHost':
+      case 'emailSmtpHost': {
+        const host = asString(rawValue, rawKey === 'emailImapHost' ? 'IMAP 服务器' : 'SMTP 服务器', { max: 255 })
+        if (host && (!/^[a-z0-9](?:[a-z0-9.-]{0,253}[a-z0-9])?$/i.test(host) || host.includes('..'))) {
+          throw new MozhouError('VALIDATION_FAILED', '邮件服务器地址不合法')
+        }
+        patch[rawKey] = host
+        break
+      }
+      case 'emailFrom': {
+        const from = asString(rawValue, '发件人邮箱', { max: 320 })
+        if (from && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)) {
+          throw new MozhouError('VALIDATION_FAILED', '发件人邮箱格式不正确')
+        }
+        patch.emailFrom = from
+        break
+      }
       case 'autoLogin':
       case 'autoDetect':
       case 'notifyToast':
       case 'confirmBeforeSubmit':
       case 'wechatBridgeEnabled':
       case 'telegramBridgeEnabled':
+      case 'emailBridgeEnabled':
+      case 'emailImapSecure':
+      case 'emailSmtpSecure':
+      case 'emailConfirmBeforeSend':
       case 'reduction':
       case 'onboardingDone':
       case 'launchAtLogin':
@@ -408,14 +440,23 @@ export function validateThreadFlags(value: unknown): ThreadFlagsInput {
 export interface SendMessageInput {
   threadId: string
   text: string
+  confirmed?: boolean
 }
 
 export function validateSendMessage(value: unknown): SendMessageInput {
   if (!value || typeof value !== 'object') throw new MozhouError('VALIDATION_FAILED', '消息参数不合法')
   const input = value as Record<string, unknown>
+  let confirmed: boolean | undefined
+  if (input.confirmed !== undefined && input.confirmed !== null) {
+    if (typeof input.confirmed !== 'boolean') {
+      throw new MozhouError('VALIDATION_FAILED', '发送确认参数必须是布尔值')
+    }
+    confirmed = input.confirmed
+  }
   return {
     threadId: asString(input.threadId, '会话 ID', { min: 1, max: 200 }),
-    text: asString(input.text, '消息内容', { min: 1, max: 2000 })
+    text: asString(input.text, '消息内容', { min: 1, max: 2000 }),
+    confirmed
   }
 }
 

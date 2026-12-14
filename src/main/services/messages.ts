@@ -16,6 +16,7 @@ import type { BridgeContext, BridgeSnapshot, MessageBridge } from './bridges/typ
 import { QqBridge } from './bridges/qq'
 import { WechatFileBridge } from './bridges/wechat'
 import { TelegramBridge } from './bridges/telegram'
+import { EmailBridge } from './bridges/email'
 import { GenericJsonlBridge } from './bridges/generic'
 import { MessageWorkerPool } from '../workers/pool'
 
@@ -70,18 +71,21 @@ export class MessageService {
     private readonly store: Store,
     private readonly getSettings: () => AppSettings,
     getToken: (host: string) => string | undefined,
+    getCredential: (host: string) => { username: string; password: string } | null,
     private readonly notifier: Notifier
   ) {
     this.workers = new MessageWorkerPool(getSettings().messageWorkerThreads)
-    const context: BridgeContext = { store, getSettings, getToken, workers: this.workers }
+    const context: BridgeContext = { store, getSettings, getToken, getCredential, workers: this.workers }
     this.bridgeContext = context
     this.adapters.set('qq', new QqBridge(context))
     this.adapters.set('wechat', new WechatFileBridge(context))
     this.adapters.set('telegram', new TelegramBridge(context))
+    this.adapters.set('email', new EmailBridge(context))
     // Every remaining planned platform keeps the generic JSONL adapter so data
     // can be validated before a dedicated adapter exists. Telegram is now a
-    // real Bot API adapter, so it is registered above and skipped here.
-    for (const descriptor of BRIDGE_PLATFORMS.filter((item) => item.planned && item.id !== 'telegram')) {
+    // real Bot API adapter and Email is a real IMAP/SMTP adapter, so both are
+    // registered above and skipped here.
+    for (const descriptor of BRIDGE_PLATFORMS.filter((item) => item.planned && item.id !== 'telegram' && item.id !== 'email')) {
       this.adapters.set(descriptor.id, new GenericJsonlBridge(context, descriptor.id))
     }
   }
@@ -182,14 +186,14 @@ export class MessageService {
     return this.store.getMessageThread(threadId)
   }
 
-  async sendText(threadId: string, text: string): Promise<ChatMessage> {
+  async sendText(threadId: string, text: string, confirmed = false): Promise<ChatMessage> {
     const thread = this.store.getMessageThread(threadId)
     if (!thread) throw new MozhouError('NOT_FOUND', '未找到该会话')
     const adapter = this.adapters.get(thread.platform)
     if (!adapter?.sendText) {
       throw new MozhouError('NOT_CONFIGURED', `${platformLabel(thread.platform)} 当前只读，不能从墨舟发送`)
     }
-    const message = await adapter.sendText(thread, text)
+    const message = await adapter.sendText(thread, text, { confirmed })
     this.store.upsertChatMessage(message)
     this.store.upsertMessageThread({
       ...thread,

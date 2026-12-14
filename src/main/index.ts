@@ -576,7 +576,7 @@ function registerIpc(): void {
   registerHandler(IPC.messagesMarkRead, validateThreadId, (threadId) => messages.markThreadRead(threadId))
   registerHandler(IPC.messagesMarkAllRead, validatePlatformOnly, (platform) => messages.markAllRead(platform))
   registerHandler(IPC.messagesSetThreadFlags, validateThreadFlags, ({ threadId, flags }) => messages.setThreadFlags(threadId, flags))
-  registerHandler(IPC.messagesSend, validateSendMessage, ({ threadId, text }) => messages.sendText(threadId, text), { timeoutMs: 20_000 })
+  registerHandler(IPC.messagesSend, validateSendMessage, ({ threadId, text, confirmed }) => messages.sendText(threadId, text, confirmed), { timeoutMs: 20_000 })
   registerHandler(IPC.messagesSync, noInput, () => messages.syncNow(), { timeoutMs: 60_000 })
   registerHandler(IPC.messagesBridgeStatuses, noInput, () => messages.getStatuses(), { timeoutMs: 10_000 })
   registerHandler(IPC.messagesSearch, validateSearchQuery, ({ query, ...options }) =>
@@ -664,7 +664,13 @@ app.whenReady().then(async () => {
   campus = new CampusService(vault, store)
   taskEngine = new TaskEngine(store, lms, notifier)
   sessionKeeper = new SessionKeeper(store, campus)
-  messages = new MessageService(store, () => store.getSettings(), (host) => vault.get(host)?.password, notifier)
+  messages = new MessageService(
+    store,
+    () => store.getSettings(),
+    (host) => vault.get(host)?.password,
+    (host) => vault.get(host),
+    notifier
+  )
   updates = new UpdateService()
   ehallForm = new EhallFormService(store, vault, captcha)
   jwgl = new JwglService(store, vault, captcha)
