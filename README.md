@@ -15,6 +15,17 @@
 ![设置](docs/screenshots/settings.png)
 
 
+## 1.13.0 版本概览
+
+- 安全加固：LMS 提交端点只允许站内相对路径或 `https://lms.ahmu.edu.cn` 同源绝对地址，非 LMS 源不读取、不外带 Cookie；模型 API Key 从 settings 明文迁入 DPAPI 凭据库，设置对象只暴露 `llmApiKeySet` 是否已保存；审计详情统一脱敏、CSV 导出做公式注入防护；校园网密码改走 sidecar stdin，禁止 argv 传递；主窗口、WebView 与 iframe 子框架导航全部按白名单封锁；更新包下载后记录 SHA256，安装前重新计算并比对。
+- LMS 同步完整性：`LmsSyncResult` 新增 `complete` 标志；任一课程请求失败或返回畸形时整轮不对账，已确认 / 提交中 / 到期任务不被误改；空活动列表（200）按正常空同步处理，不再记错误。
+- 桥接两阶段游标：Telegram offset、Email UID、JSONL 文件游标由适配器通过 `cursorCommit` 产出，消息事务落库成功后才提交游标，崩溃最多重读、不丢消息（at-least-once）。
+- DawnUI 性能优化：动效组件库改为可视区挂载 + 网格虚拟化，最多同时挂载 14 个实时组件；动画时钟无挂载自动停机，计时器按 owner 清理，180 组件页不再持续高 CPU / GPU。
+- 打包瘦身：`build.files` 只收 `out/`、`resources/` 与 `package.json`，移除 `electron-updater` / `piscina` 及 `node_modules` 复制；app.asar 约 4.38MB，安装包约 123MB。
+- 备份 / 审计 / 临时数据治理：启动与每 6 小时执行 housekeeping；普通审计保留 90 天、校园网心跳保留 7 天；标准备份保留 7 份且不碰非标准备份；`cleanup-temp.ps1` 默认 dry-run、走回收站；新增 `cleanup-audit.mjs` 与 `backup-db.mjs`。
+- 数据健康页与 `app:cleanup`：侧栏新增「数据健康」，展示备份份数、审计行数 / 心跳、磁盘占用与桥接游标；支持清理 WebView 缓存与旧备份，均需二次确认。
+- UI 一致性：课程名模板串统一清洗（LMS / 课表 / 总览），设置页「桥接设置」锚点直达，侧栏未读徽标按会话去重，设置保存按字段防抖且卸载即 flush，桥接状态文案统一。
+
 ## 1.12.0 版本概览
 
 - LMS 同步只合并课程与作业元数据，绝不覆盖本地流程状态：已有任务保留 `status`、三审三校结果、草稿、提交回执与用户备注，只有库里没有的新任务才按 `detected` 建档。

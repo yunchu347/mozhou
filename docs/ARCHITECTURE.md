@@ -64,6 +64,13 @@ detected → cooling (发布后 5 分钟)
 `%APPDATA%/Mozhou/data/mozhou.db`：
 `settings`, `tasks`, `notifications`, `messages`, `audit_logs`, `portal_snapshots`。
 
+## 数据健康与本地治理
+
+- 「数据健康」页（`HealthPage`）通过 `app:diagnostics` 只读展示：备份份数与体积、审计总行数 / 心跳行数、数据库 / WAL / 日志 / 备份 / WebView 缓存占用、桥接游标；重复 `chat_messages` 只报告，不删除。
+- `app:cleanup` 支持两个目标：`webview-cache`（清理 WebView 缓存，不影响登录态）与 `old-backups`（只删除标准 `mozhou-YYYYMMDD-HHMMSS.db`，保留最近 3 份）。两个动作都需要界面二次确认。
+- 启动时与每 6 小时执行 housekeeping：标准备份 `prune(7)`；普通审计保留 90 天、`campus.status` 心跳保留 7 天；备份创建使用 `VACUUM INTO` 并做 `integrity_check`，恢复前自动备份当前库。
+- 运维脚本：`scripts/backup-db.mjs`（备份 / 校验）、`scripts/cleanup-audit.mjs`（默认 dry-run，`--apply` 才写，先 `VACUUM INTO`）、`scripts/cleanup-temp.ps1`（默认 dry-run，`-Apply` 走回收站）。
+
 ## 已知待接入
 
 - LMS 真实交卷与附件上传端点：需要逐个课程/题型验证后接入。
