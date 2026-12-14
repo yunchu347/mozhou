@@ -96,6 +96,7 @@ try {
     'node:module': { createRequire },
     'node:path': { join },
     'node:fs': { mkdirSync },
+    '../../shared/auditRedaction': loadModule('src/shared/auditRedaction.ts'),
     './logger': { logWarn: () => {} }
   })
   store = new dbModule.Store()

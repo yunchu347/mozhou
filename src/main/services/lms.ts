@@ -1,6 +1,8 @@
 import { BrowserWindow, session } from 'electron'
 import type { AssignmentTask, LmsCourse, LmsSyncResult, UserProfile } from '../../shared/types'
 import { Store } from './database'
+import { isAllowedLmsNavigation, resolveLmsSubmitUrl } from './lmsEndpoint'
+import { logWarn } from './logger'
 
 const LMS = 'https://lms.ahmu.edu.cn'
 
@@ -89,13 +91,22 @@ export function resolveLmsDraftUrl(taskUrl: string | undefined, fallback: string
   if (!raw) return fallback
   try {
     const url = new URL(raw, LMS)
-    if (url.protocol !== 'https:' && url.protocol !== 'http:') return fallback
-    if (url.hostname !== 'lms.ahmu.edu.cn') return fallback
+    if (!isAllowedLmsNavigation(url.toString())) return fallback
     if (url.username || url.password) return fallback
     return url.toString()
   } catch {
     return fallback
   }
+}
+
+/** 活动列表响应必须是对象且带 activities 或 data 数组；空串/数组以外的畸形值直接判失败。 */
+function activityListOf(payload: unknown): unknown[] | null {
+  if (Array.isArray(payload)) return payload
+  if (!payload || typeof payload !== 'object') return null
+  const root = payload as Record<string, unknown>
+  if (Array.isArray(root.activities)) return root.activities
+  if (Array.isArray(root.data)) return root.data
+  return null
 }
 
 function cleanCourseName(value: string): string {
@@ -225,14 +236,49 @@ export class LmsService {
 
   async sync(options: { force?: boolean } = {}): Promise<LmsSyncResult> {
     const force = options.force === true
+    const errors: string[] = []
     const coursesResponse = await getJson('/api/my-courses')
     if (coursesResponse.status === 401 || coursesResponse.status === 403) {
-      return { authenticated: false, courses: [], tasks: [], seenTaskIds: [], newTaskIds: [], message: 'LMS 登录态已失效，请在应用内完成统一身份认证' }
+      const message = 'LMS 登录态已失效，请在应用内完成统一身份认证'
+      return {
+        authenticated: false,
+        courses: [],
+        tasks: [],
+        seenTaskIds: [],
+        newTaskIds: [],
+        complete: false,
+        errors: [message],
+        message
+      }
     }
     if (coursesResponse.status !== 200) {
-      return { authenticated: false, courses: [], tasks: [], seenTaskIds: [], newTaskIds: [], message: `LMS 返回 ${coursesResponse.status}` }
+      const detail = coursesResponse.text.trim().slice(0, 160)
+      const message = `LMS 课程列表返回 ${coursesResponse.status}${detail ? `：${detail}` : ''}`
+      return {
+        authenticated: false,
+        courses: [],
+        tasks: [],
+        seenTaskIds: [],
+        newTaskIds: [],
+        complete: false,
+        errors: [message],
+        message
+      }
     }
     const courses = mapCourses(coursesResponse.body)
+    if (!courses.length) {
+      const message = 'LMS 课程列表为空或格式无法识别，本轮同步不完整'
+      return {
+        authenticated: true,
+        courses: [],
+        tasks: [],
+        seenTaskIds: [],
+        newTaskIds: [],
+        complete: false,
+        errors: [message],
+        message
+      }
+    }
     this.cachedCourses = courses
     this.store.saveCourses(courses)
     void this.refreshProfile().catch(() => undefined)
@@ -247,13 +293,33 @@ export class LmsService {
         body = cached.body
       } else {
         const response = await getJsonRetry(`/api/courses/${course.id}/activities`)
-        if (response.status !== 200) return []
+        if (response.status !== 200) {
+          errors.push(`课程「${course.name}」活动列表返回 ${response.status}`)
+          return []
+        }
+        if (!response.text.trim()) {
+          errors.push(`课程「${course.name}」活动列表返回空响应（200）`)
+          return []
+        }
+        const activities = activityListOf(response.body)
+        if (!activities) {
+          errors.push(`课程「${course.name}」活动列表格式畸形（200）`)
+          return []
+        }
+        if (!activities.length) {
+          errors.push(`课程「${course.name}」活动列表为空（200）`)
+          return []
+        }
         body = response.body
         this.activityCache.set(course.id, { at: Date.now(), body })
       }
       const candidates = mapTasks(course, body)
       const checked = await mapLimit(candidates, 8, async (task) => {
         const detail = await getJsonRetry(`/api/activities/${task.activityId}`)
+        if (detail.status !== 200) {
+          errors.push(`活动 ${task.activityId} 详情返回 ${detail.status}`)
+          return task
+        }
         if (detail.status === 200 && isSubmitted(detail.body as Record<string, unknown>)) return null
         return task
       })
@@ -284,7 +350,13 @@ export class LmsService {
       tasks,
       seenTaskIds: tasks.map((task) => task.id),
       newTaskIds,
-      message: tasks.length ? `已发现 ${tasks.length} 项待处理任务` : '当前没有新的待处理任务'
+      complete: errors.length === 0,
+      errors,
+      message: errors.length
+        ? `同步不完整（${errors.length} 项异常）：${errors[0]}`
+        : tasks.length
+          ? `已发现 ${tasks.length} 项待处理任务`
+          : '当前没有新的待处理任务'
     }
   }
 
@@ -300,8 +372,11 @@ export class LmsService {
     if (!template) {
       return { status: 'unsupported', message: '未配置 LMS 提交接口，只能走人工确认通道' }
     }
-    const path = template.replace(/\{activityId\}/g, String(task.activityId))
-    const url = /^https?:/i.test(path) ? path : `${LMS}${path}`
+    // 使用前再次校验，防止旧版本设置里残留的外域 URL 把 Cookie 发出去。
+    const url = resolveLmsSubmitUrl(template, task.activityId)
+    if (!url) {
+      return { status: 'unsupported', message: 'LMS 提交接口不是 LMS 同源地址，已拒绝请求且未发送 Cookie' }
+    }
     const ck = await cookieHeader()
     let response: Response
     try {
@@ -371,6 +446,18 @@ export class LmsService {
         sandbox: true
       }
     })
+    // 提交窗口只服务 LMS：外部弹窗一律拒绝，窗口内导航也只允许 LMS 同源。
+    win.webContents.setWindowOpenHandler(({ url }) => {
+      logWarn('security', '已拦截 LMS 提交窗口弹窗', { url })
+      return { action: 'deny' }
+    })
+    const guardNavigation = (event: Electron.Event, url: string): void => {
+      if (isAllowedLmsNavigation(url)) return
+      event.preventDefault()
+      logWarn('security', '已拦截 LMS 提交窗口越权跳转', { url })
+    }
+    win.webContents.on('will-navigate', guardNavigation)
+    win.webContents.on('will-redirect', guardNavigation)
     await win.loadURL(target)
     await new Promise((resolve) => setTimeout(resolve, 1500))
     const script = `(function (text) {

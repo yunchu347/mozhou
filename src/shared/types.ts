@@ -254,7 +254,8 @@ export interface AppSettings {
   /** 草稿生成用的模型接口（OpenAI 兼容 /chat/completions），默认本机 Magpie 网关 */
   llmBaseUrl: string
   llmModel: string
-  llmApiKey: string
+  /** 模型 API Key 是否已存入 Windows DPAPI 凭据库（host=llm）；明文永不进入设置 */
+  llmApiKeySet: boolean
   /** LMS 交作业的接口模板，{activityId} 会被替换；留空表示只用人工确认通道 */
   lmsSubmitEndpoint: string
   /** 允许在期望状态到达时自动生成草稿（仍然需要人工确认才提交） */
@@ -274,6 +275,13 @@ export interface LmsSyncResult {
   seenTaskIds: string[]
   /** 本轮同步前本地尚不存在的任务 id；必须在 mergeSyncedTask 之前计算。 */
   newTaskIds?: string[]
+  /**
+   * 本轮同步是否完整。只有 true 才允许做「LMS 不可见 → 过期/未知」对账；
+   * 缺省按 false 处理，必须向后兼容旧调用方。
+   */
+  complete?: boolean
+  /** 本轮同步中保留的错误明细（课程/活动非 200、空响应、畸形响应等）。 */
+  errors?: string[]
   message: string
 }
 

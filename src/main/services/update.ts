@@ -69,6 +69,8 @@ export class UpdateService {
   private progress?: DownloadProgress
   private downloadedPath?: string
   private downloadedVersion?: string
+  /** 下载时校验通过的期望 SHA256，安装前必须重新计算并比对。 */
+  private downloadedDigest?: string
 
   getProgress(): DownloadProgress | undefined {
     return this.progress
@@ -235,6 +237,7 @@ export class UpdateService {
       }
       this.downloadedPath = target
       this.downloadedVersion = (payload.tag_name ?? '').replace(/^v/i, '')
+      this.downloadedDigest = expected.toLowerCase()
       this.progress = { phase: 'ready', received: size, total: size, path: target }
       return this.progress
     } catch (error) {
@@ -248,8 +251,22 @@ export class UpdateService {
   async install(): Promise<string> {
     const path = this.downloadedPath
     if (!path || !existsSync(path)) throw new Error('还没有下载好的安装包')
+    const expected = this.downloadedDigest
+    if (!expected) throw new Error('缺少下载记录中的 SHA256，拒绝安装')
     const digest = await sha256File(path)
     if (!digest) throw new Error('安装包校验失败')
+    if (digest.toLowerCase() !== expected) {
+      try {
+        unlinkSync(path)
+      } catch {
+        // 删除失败也要继续报错，不能把未通过校验的包交给安装器。
+      }
+      this.downloadedPath = undefined
+      this.downloadedVersion = undefined
+      this.downloadedDigest = undefined
+      this.progress = undefined
+      throw new Error('安装包 SHA256 与下载记录不一致，已删除')
+    }
     const error = await shell.openPath(path)
     if (error) throw new Error(`启动安装包失败：${error}`)
     setTimeout(() => app.quit(), 1500)

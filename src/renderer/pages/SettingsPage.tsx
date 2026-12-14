@@ -32,6 +32,8 @@ export function SettingsPage({
   const [emailUser, setEmailUser] = useState('')
   const [emailPassword, setEmailPassword] = useState('')
   const [emailStatus, setEmailStatus] = useState<CredentialStatus | null>(null)
+  const [llmKey, setLlmKey] = useState('')
+  const [llmKeyStatus, setLlmKeyStatus] = useState<CredentialStatus | null>(null)
   const [saved, setSaved] = useState('')
   const [captcha, setCaptcha] = useState<{ available: boolean; message: string; backends: string[] } | null>(null)
   const [settings, setSettings] = useState<AppSettings>(bootstrap.settings)
@@ -61,6 +63,7 @@ export function SettingsPage({
     void window.mozhou.getCredentialStatus('findahmu.libsp.cn').then(setLibraryStatus).catch(() => undefined)
     void window.mozhou.getCredentialStatus('telegram').then(setTelegramStatus).catch(() => undefined)
     void window.mozhou.getCredentialStatus('email').then(setEmailStatus).catch(() => undefined)
+    void window.mozhou.getCredentialStatus('llm').then(setLlmKeyStatus).catch(() => undefined)
     void window.mozhou.getPerformanceStats().then(setPerf).catch(() => undefined)
     const timer = window.setInterval(() => {
       void window.mozhou.getLlbotStatus().then(setLlbot).catch(() => undefined)
@@ -220,6 +223,35 @@ export function SettingsPage({
     try {
       setEmailStatus(await window.mozhou.clearCredential('email'))
       setSaved('邮箱凭据已清除')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const saveLlmKey = async () => {
+    const key = llmKey.trim()
+    if (!key) {
+      setSaved('请粘贴模型 API Key；本机网关不需要 Key 可留空')
+      return
+    }
+    try {
+      const status = await window.mozhou.saveCredential({ host: 'llm', username: 'api-key', password: key })
+      setLlmKeyStatus(status)
+      setLlmKey('')
+      setSettings((current) => ({ ...current, llmApiKeySet: status.saved }))
+      setSaved('模型 API Key 已加密保存（host=llm）')
+    } catch (error) {
+      setSaved(error instanceof Error ? error.message : String(error))
+    }
+  }
+
+  const clearLlmKey = async () => {
+    try {
+      const status = await window.mozhou.clearCredential('llm')
+      setLlmKeyStatus(status)
+      setLlmKey('')
+      setSettings((current) => ({ ...current, llmApiKeySet: status.saved }))
+      setSaved('模型 API Key 已清除')
     } catch (error) {
       setSaved(error instanceof Error ? error.message : String(error))
     }
@@ -875,10 +907,27 @@ export function SettingsPage({
               <span className="form-label">模型名</span>
               <input className="input mono" defaultValue={settings.llmModel} onChange={(event) => schedulePatch('llmModel', event.target.value)} placeholder="auto/deepseek-v4.1-flash" />
             </label>
-            <label className="form-row">
+            <div className="form-row">
               <span className="form-label">模型 Key</span>
-              <input className="input mono" type="password" defaultValue={settings.llmApiKey} onChange={(event) => schedulePatch('llmApiKey', event.target.value)} placeholder="本机网关可留空" />
-            </label>
+              <span className={`pill ${(llmKeyStatus?.saved ?? settings.llmApiKeySet) ? 'jade' : 'crimson'}`}>
+                {(llmKeyStatus?.saved ?? settings.llmApiKeySet) ? '已保存' : '未保存'}
+              </span>
+            </div>
+            <div className="form-row">
+              <input
+                className="input mono"
+                type="password"
+                value={llmKey}
+                onChange={(event) => setLlmKey(event.target.value)}
+                placeholder={llmKeyStatus?.saved ? '已保存；粘贴新 Key 覆盖，留空则不改' : '本机网关可留空'}
+                autoComplete="off"
+              />
+              <button className="btn btn-mini btn-jade" onClick={() => void saveLlmKey()}>保存</button>
+              {llmKeyStatus?.saved ? (
+                <button className="btn btn-mini btn-ghost" onClick={() => void clearLlmKey()}>清除</button>
+              ) : null}
+            </div>
+            <div className="field-note">模型 API Key 只存入 Windows DPAPI 加密凭据库（host=llm），设置数据库不再保存明文。</div>
             <label className="form-row">
               <span className="form-label">LMS 提交接口</span>
               <input className="input mono" defaultValue={settings.lmsSubmitEndpoint} onChange={(event) => schedulePatch('lmsSubmitEndpoint', event.target.value)} placeholder="/api/activities/{activityId}/submissions，留空=人工窗口" />

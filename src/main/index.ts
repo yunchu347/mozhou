@@ -1,6 +1,7 @@
 import { app, BrowserWindow, ipcMain, screen, session, shell, type Session, type WebContents } from 'electron'
 import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { IPC } from '../shared/contracts'
 import type { AutofillResult, RuntimeInfo, WindowState } from '../shared/contracts'
 import type { AppSettings } from '../shared/types'
@@ -171,6 +172,50 @@ function applyLoginItemSettings(settings: AppSettings): void {
   }
 }
 
+/**
+ * 主窗口只允许两个入口：打包后的 renderer file:// 入口，以及开发时的
+ * ELECTRON_RENDERER_URL 同源页面。任何页面内跳转/重定向到其他地方都拦截。
+ */
+function isAllowedMainWindowUrl(raw: string, devUrl: string | undefined, entryFile: string): boolean {
+  try {
+    const url = new URL(raw)
+    if (devUrl) {
+      const dev = new URL(devUrl)
+      if (url.protocol === dev.protocol && url.host === dev.host && url.pathname.startsWith(dev.pathname)) {
+        return true
+      }
+    }
+    if (url.protocol === 'file:') {
+      return resolve(fileURLToPath(url)) === resolve(entryFile)
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+/**
+ * 一次性迁移：旧版本的 llmApiKey 存在 settings 明文里。只有写入凭据库并
+ * 回读一致后才删除旧行；任何一步失败都保留原值并记录日志，绝不丢 Key。
+ */
+function migrateLegacyLlmApiKey(): void {
+  const legacy = store.getRawSetting('llmApiKey')
+  if (legacy === null) return
+  if (!legacy.trim()) {
+    store.deleteSetting('llmApiKey')
+    return
+  }
+  try {
+    vault.set('llm', 'api-key', legacy)
+    const readBack = vault.get('llm')?.password
+    if (readBack !== legacy) throw new Error('凭据库回读值与旧设置不一致')
+    store.deleteSetting('llmApiKey')
+    logInfo('security', '模型 API Key 已迁入加密凭据库')
+  } catch (error) {
+    logWarn('security', '模型 API Key 迁移失败，保留旧设置值', error)
+  }
+}
+
 function showMainWindow(): void {
   if (!mainWindow || mainWindow.isDestroyed()) {
     createWindow()
@@ -274,7 +319,14 @@ function createWindow(): void {
       event.preventDefault()
       return
     }
+    // 校内页面必须落在固定持久化分区，否则会话隔离与下载策略都会失效。
+    if (params.partition !== 'persist:mozhou') {
+      event.preventDefault()
+      logWarn('security', '已拦截未授权分区的 WebView', { partition: params.partition })
+      return
+    }
     delete webPreferences.preload
+    webPreferences.partition = 'persist:mozhou'
     webPreferences.nodeIntegration = false
     webPreferences.contextIsolation = true
     webPreferences.sandbox = true
@@ -308,10 +360,18 @@ function createWindow(): void {
   })
 
   const rendererUrl = process.env['ELECTRON_RENDERER_URL']
+  const rendererEntry = join(__dirname, '../renderer/index.html')
+  const guardMainNavigation = (event: Electron.Event, url: string): void => {
+    if (isAllowedMainWindowUrl(url, rendererUrl, rendererEntry)) return
+    event.preventDefault()
+    logWarn('security', '已拦截主窗口越权跳转', { url })
+  }
+  mainWindow.webContents.on('will-navigate', guardMainNavigation)
+  mainWindow.webContents.on('will-redirect', guardMainNavigation)
   if (rendererUrl) {
     void mainWindow.loadURL(rendererUrl)
   } else {
-    void mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+    void mainWindow.loadFile(rendererEntry)
   }
 
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -615,7 +675,8 @@ function registerIpc(): void {
     ) {
       messages?.applyWorkerSetting(settings.messageWorkerThreads)
     }
-    store.audit('settings.update', 'settings', JSON.stringify(patch))
+    // 审计只记录改了哪些键，不落原始值：设置里可能包含路径、账号等敏感信息。
+    store.audit('settings.update', 'settings', JSON.stringify({ changed: Object.keys(patch).sort() }))
     return settings
   })
 
@@ -642,7 +703,10 @@ app.whenReady().then(async () => {
   app.setAppUserModelId('com.ahmu.mozhou')
   ensureLogsDir()
   configureSessionSecurity()
-  store = new Store()
+  vault = new CredentialVault()
+  // 设置对象只暴露模型 Key 是否已保存，明文只从 DPAPI 凭据库读。
+  store = new Store(() => vault.status('llm').saved)
+  migrateLegacyLlmApiKey()
   pdfText = new PdfTextService(store)
   backups = new BackupService(store, {
     quiesce: () => {
@@ -651,7 +715,6 @@ app.whenReady().then(async () => {
       messages?.stop()
     }
   })
-  vault = new CredentialVault()
   notifier = new Notifier(store)
   hardware = new HardwareService()
   captcha = new CaptchaService(() => store.getSettings())
@@ -662,7 +725,13 @@ app.whenReady().then(async () => {
   )
   lms = new LmsService(store)
   campus = new CampusService(vault, store)
-  taskEngine = new TaskEngine(store, lms, notifier)
+  taskEngine = new TaskEngine(
+    store,
+    lms,
+    notifier,
+    () => store.getSettings(),
+    () => vault.get('llm')?.password ?? ''
+  )
   sessionKeeper = new SessionKeeper(store, campus)
   messages = new MessageService(
     store,

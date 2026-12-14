@@ -68,13 +68,38 @@ Start-Sleep -Seconds 2
 
 # Back up user data before any schema migration.
 if (Test-Path $userDb) {
-  Write-Step "Backup user database"
+  Write-Step "Backup user database (VACUUM INTO)"
   $backupDir = Join-Path $userDataDir "data\backups"
   New-Item -ItemType Directory -Path $backupDir -Force | Out-Null
   $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
   $backup = Join-Path $backupDir "mozhou-$stamp.db"
-  Copy-Item -LiteralPath $userDb -Destination $backup -Force
-  Write-Host "backup: $backup"
+  # PowerShell 往 node -e 传带引号的脚本会被原生参数解析剥掉引号，
+  # 因此落一个临时 .cjs 文件执行，避免 VACUUM INTO 语句被截断。
+  $vacuumScriptPath = Join-Path $env:TEMP "mozhou-vacuum-$PID.cjs"
+  $vacuumScript = @'
+const { DatabaseSync } = require('node:sqlite')
+const source = process.argv[2]
+const target = process.argv[3]
+const db = new DatabaseSync(source)
+db.exec("VACUUM INTO '" + target.replace(/'/g, "''") + "'")
+db.close()
+'@
+  Set-Content -LiteralPath $vacuumScriptPath -Value $vacuumScript -Encoding UTF8
+  & node $vacuumScriptPath $userDb $backup
+  if ($LASTEXITCODE -ne 0 -or -not (Test-Path $backup)) { Fail "VACUUM INTO backup failed" }
+  $integrityScriptPath = Join-Path $env:TEMP "mozhou-integrity-$PID.cjs"
+  $integrityScript = @'
+const { DatabaseSync } = require('node:sqlite')
+const db = new DatabaseSync(process.argv[2], { readOnly: true })
+const row = db.prepare('PRAGMA integrity_check').get()
+console.log(String(row.integrity_check ?? ''))
+db.close()
+'@
+  Set-Content -LiteralPath $integrityScriptPath -Value $integrityScript -Encoding UTF8
+  $integrity = (& node $integrityScriptPath $backup) -join "`n"
+  Remove-Item -LiteralPath $vacuumScriptPath, $integrityScriptPath -Force -ErrorAction SilentlyContinue
+  if ($integrity.Trim() -ne "ok") { Fail "backup integrity_check failed: $integrity" }
+  Write-Host "backup: $backup (integrity ok)"
 }
 
 Write-Step "Typecheck"

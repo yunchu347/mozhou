@@ -13,11 +13,11 @@ interface LlmConfig {
   apiKey: string
 }
 
-function resolveConfig(settings: AppSettings): LlmConfig {
+function resolveConfig(settings: AppSettings, apiKey: string): LlmConfig {
   return {
     baseUrl: (settings.llmBaseUrl || 'http://127.0.0.1:3425/v1').replace(/\/+$/, ''),
     model: settings.llmModel || 'auto/deepseek-v4.1-flash',
-    apiKey: settings.llmApiKey || ''
+    apiKey: apiKey || ''
   }
 }
 
@@ -101,11 +101,14 @@ export interface DraftResult {
 }
 
 export class DraftService {
-  constructor(private readonly getSettings: () => AppSettings) {}
+  constructor(
+    private readonly getSettings: () => AppSettings,
+    private readonly getApiKey: () => string = () => ''
+  ) {}
 
   async generate(task: AssignmentTask): Promise<DraftResult> {
     const settings = this.getSettings()
-    const config = resolveConfig(settings)
+    const config = resolveConfig(settings, this.getApiKey())
     const brief = task.brief ?? ''
     let content = ''
     let origin: TaskDraft['origin'] = 'llm'

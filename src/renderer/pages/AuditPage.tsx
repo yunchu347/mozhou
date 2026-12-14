@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { AuditLogEntry } from '../../shared/contracts'
+import { redactAuditDetail } from '../../shared/auditRedaction'
+import { sanitizeCsvCell } from '../../shared/csv'
 import { AppIcon } from '../icons'
 
 const PAGE = 100
@@ -41,13 +43,14 @@ function prettyAction(action: string): string {
 
 function prettyDetail(detail: string): string {
   if (!detail) return ''
+  const safe = redactAuditDetail(detail)
   try {
-    const parsed = JSON.parse(detail) as Record<string, unknown>
+    const parsed = JSON.parse(safe) as Record<string, unknown>
     return Object.entries(parsed)
       .map(([key, value]) => `${key}: ${typeof value === 'string' ? value : JSON.stringify(value)}`)
       .join(' · ')
   } catch {
-    return detail
+    return safe
   }
 }
 
@@ -57,7 +60,8 @@ function timeLabel(iso: string): string {
 }
 
 function toCsv(rows: AuditLogEntry[]): string {
-  const esc = (value: string) => `"${value.replace(/"/g, '""')}"`
+  // 二次脱敏 + 公式注入防护：即使旧库里残留未脱敏行，导出文件也不带密钥、不以 = + - @ 开头。
+  const esc = (value: string) => `"${sanitizeCsvCell(value).replace(/"/g, '""')}"`
   const head = '时间,动作,对象,详情'
   const body = rows.map((row) => [timeLabel(row.createdAt), row.action, row.target, prettyDetail(row.detail)].map(esc).join(','))
   return `\uFEFF${[head, ...body].join('\r\n')}`
