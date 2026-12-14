@@ -52,6 +52,8 @@ export interface InboxFileCursor {
   mtimeMs: number
   lineCount: number
   offset: number
+  /** 一行是数组/批量消息时，下一轮从该行第几个候选继续（0-based）。 */
+  itemIndex?: number
 }
 
 export interface InboxCursorState {
@@ -71,6 +73,11 @@ export interface InboxReadOptions {
   maxLineBytes?: number
   maxTextLength?: number
   maxRecords?: number
+  /**
+   * 记录缺省 timestamp 时使用的稳定时间（通常取文件 mtime）。
+   * 同一文件重复读取必须得到同一个值，否则 messageId 会漂移。
+   */
+  fallbackTimestamp?: string
 }
 
 export interface InboxReadResult {
@@ -160,9 +167,10 @@ export function normalizeInboxCursorState(value: unknown): InboxCursorState {
     const mtimeMs = Number(rawCursor.mtimeMs)
     const lineCount = Number(rawCursor.lineCount)
     const offset = Number(rawCursor.offset)
-    if (![size, mtimeMs, lineCount, offset].every((item) => Number.isFinite(item))) continue
-    if (size < 0 || mtimeMs < 0 || lineCount < 0 || offset < 0) continue
-    files[name] = { size, mtimeMs, lineCount, offset }
+    const itemIndex = Number(rawCursor.itemIndex ?? 0)
+    if (![size, mtimeMs, lineCount, offset, itemIndex].every((item) => Number.isFinite(item))) continue
+    if (size < 0 || mtimeMs < 0 || lineCount < 0 || offset < 0 || itemIndex < 0) continue
+    files[name] = { size, mtimeMs, lineCount, offset, itemIndex: Math.floor(itemIndex) }
   }
   return { version: INBOX_CURSOR_VERSION, files }
 }
@@ -176,10 +184,17 @@ export function planFileRead(
   stat: { size: number; mtimeMs: number }
 ): { mode: 'full' | 'incremental' | 'skip'; startLine: number; reason?: string } {
   if (!previous) return { mode: 'full', startLine: 0 }
-  if (stat.size === previous.size && stat.mtimeMs === previous.mtimeMs) {
-    return { mode: 'skip', startLine: previous.lineCount }
+  if (stat.size === previous.size) {
+    if (stat.mtimeMs === previous.mtimeMs) {
+      // 上次因单轮记录上限提前停下时 offset 仍小于文件大小，必须继续增量读，
+      // 不能因为 size/mtime 未变就当作 unchanged 跳过。
+      if (previous.offset < stat.size) return { mode: 'incremental', startLine: previous.lineCount }
+      return { mode: 'skip', startLine: previous.lineCount }
+    }
+    // 同样大小但 mtime 变了，视为原地改写，从头重读避免漏掉改过的行。
+    return { mode: 'full', startLine: 0, reason: 'cursor_rollback' }
   }
-  if (stat.size <= previous.size || stat.size < previous.offset || stat.mtimeMs + 1 < previous.mtimeMs) {
+  if (stat.size < previous.size || stat.size < previous.offset || stat.mtimeMs + 1 < previous.mtimeMs) {
     return { mode: 'full', startLine: 0, reason: 'cursor_rollback' }
   }
   return { mode: 'incremental', startLine: previous.lineCount }
@@ -371,7 +386,9 @@ export function parseInboxRecord(
   if (timestampField.invalid) {
     return { issue: makeInboxIssue(context, 'invalid_field_type', 'timestamp 必须是 ISO 字符串或 Unix 秒/毫秒数字') }
   }
-  const createdAt = timestampField.present ? normalizeTimestamp(timestampField.value) : new Date().toISOString()
+  const createdAt = timestampField.present
+    ? normalizeTimestamp(timestampField.value)
+    : options.fallbackTimestamp ?? new Date().toISOString()
   if (!createdAt) {
     return { issue: makeInboxIssue(context, 'invalid_field_type', 'timestamp 无法解析为有效时间') }
   }
@@ -425,7 +442,16 @@ export function parseInboxRecord(
   const senderName = direction === 'out'
     ? '我'
     : senderNameField.value || chatNameField.value || chatIdField.value
-  const messageId = messageIdField.value || stableInboxId(platform, context.file, context.line, chatIdField.value, createdAt, text)
+  // 没有显式 timestamp 时不能把「当前时间」混进消息指纹，否则同一行重复读取
+  // 会得到不同 messageId。这里只使用文件/行号/会话/正文这些稳定因子。
+  const messageId = messageIdField.value || stableInboxId(
+    platform,
+    context.file,
+    context.line,
+    chatIdField.value,
+    timestampField.present ? createdAt : '',
+    text
+  )
 
   return {
     record: {
@@ -459,14 +485,15 @@ function computeCursor(
   consumed: number,
   endsWithNewline: boolean,
   bomBytes: number,
-  stat: { size: number; mtimeMs: number }
+  stat: { size: number; mtimeMs: number },
+  itemIndex = 0
 ): InboxFileCursor {
   let offset = bomBytes
   for (let index = 0; index < consumed; index += 1) {
     offset += Buffer.byteLength(lines[index] ?? '', 'utf8')
     if (index < lines.length - 1 || endsWithNewline) offset += 1
   }
-  return { size: stat.size, mtimeMs: stat.mtimeMs, lineCount: consumed, offset }
+  return { size: stat.size, mtimeMs: stat.mtimeMs, lineCount: consumed, offset, itemIndex }
 }
 
 /**
@@ -482,7 +509,7 @@ export function readInboxFile(
   const file = basename(filePath)
   const maxFileBytes = options.maxFileBytes ?? INBOX_MAX_FILE_BYTES
   const maxLineBytes = options.maxLineBytes ?? INBOX_MAX_LINE_BYTES
-  const maxRecords = options.maxRecords ?? INBOX_MAX_RECORDS_PER_FILE
+  const maxRecords = Math.max(1, options.maxRecords ?? INBOX_MAX_RECORDS_PER_FILE)
   let stat: { size: number; mtimeMs: number }
   try {
     const info = statSync(filePath)
@@ -549,9 +576,14 @@ export function readInboxFile(
   const issues: InboxIssue[] = []
   let recordLimitHit = false
   let pendingTail = false
+  let pendingItemIndex = 0
+  const readOptions: InboxReadOptions = {
+    ...options,
+    fallbackTimestamp: options.fallbackTimestamp ?? new Date(stat.mtimeMs).toISOString()
+  }
 
-  const processLine = (line: string, lineNumber: number, allowPartial: boolean): boolean => {
-    if (recordLimitHit) return true
+  const processLine = (line: string, lineNumber: number, allowPartial: boolean, startCandidate: number): boolean => {
+    if (recordLimitHit) return false
     const content = line.endsWith('\r') ? line.slice(0, -1) : line
     if (!content.trim()) return true
     if (Buffer.byteLength(content, 'utf8') > maxLineBytes) {
@@ -569,19 +601,25 @@ export function readInboxFile(
     }
     const shaped = lineCandidates(parsed)
     if (!shaped) return true
-    for (const candidate of shaped.candidates) {
+    for (let candidateIndex = startCandidate; candidateIndex < shaped.candidates.length; candidateIndex += 1) {
+      const candidate = shaped.candidates[candidateIndex]
       if (records.length >= maxRecords) {
         recordLimitHit = true
-        issues.push({ file, line: lineNumber, code: 'record_limit', detail: `单文件记录数超过上限 ${maxRecords}，后续记录已跳过` })
-        return true
+        pendingItemIndex = candidateIndex
+        issues.push({ file, line: lineNumber, code: 'record_limit', detail: `单文件本轮记录数达到上限 ${maxRecords}，余下记录下一轮继续` })
+        return false
       }
-      const parsedRecord = parseInboxRecord(candidate, platform, { file, line: lineNumber }, options)
+      const parsedRecord = parseInboxRecord(candidate, platform, { file, line: lineNumber }, readOptions)
       if (parsedRecord.issue) issues.push(parsedRecord.issue)
       if (parsedRecord.record) records.push(parsedRecord.record)
     }
     return true
   }
 
+  const startItemIndex = plan.mode === 'incremental' && previous && previous.lineCount === startLine
+    ? previous.itemIndex ?? 0
+    : 0
+  let consumedLines = startLine
   for (let index = startLine; index < lines.length; index += 1) {
     const isLastUnterminated = !endsWithNewline && index === lines.length - 1
     if (isLastUnterminated) {
@@ -598,12 +636,13 @@ export function readInboxFile(
         break
       }
     }
-    processLine(lines[index], index + 1, isLastUnterminated)
-    if (recordLimitHit) break
+    const complete = processLine(lines[index], index + 1, isLastUnterminated, index === startLine ? startItemIndex : 0)
+    if (!complete) break
+    consumedLines = index + 1
   }
 
   const consumed = recordLimitHit
-    ? lines.length
+    ? consumedLines
     : pendingTail
       ? Math.max(0, lines.length - 1)
       : lines.length
@@ -612,7 +651,7 @@ export function readInboxFile(
     file,
     records,
     issues,
-    cursor: computeCursor(lines, consumed, endsWithNewline, bomBytes, stat),
+    cursor: computeCursor(lines, consumed, endsWithNewline, bomBytes, stat, recordLimitHit ? pendingItemIndex : 0),
     empty,
     pendingTail
   }

@@ -1074,6 +1074,7 @@ export class Store {
     const keyword = query.trim()
     if (!keyword) return []
     let rows: Array<Record<string, unknown>> = []
+    let ftsFailed = false
     if (this.pdfFtsReady && keyword.length >= 3) {
       try {
         const match = `"${keyword.replace(/"/g, '""')}"`
@@ -1086,10 +1087,12 @@ export class Store {
            LIMIT ?`
         ).all(match, limit) as Array<Record<string, unknown>>
       } catch {
+        // FTS 语法/索引异常不能把查询变成空结果，必须强制走 LIKE 兜底。
+        ftsFailed = true
         rows = []
       }
     }
-    if (!this.pdfFtsReady || (rows.length === 0 && keyword.length < 3)) {
+    if (!this.pdfFtsReady || ftsFailed || (rows.length === 0 && keyword.length < 3)) {
       const pattern = `%${keyword.replace(/[\\%_]/g, '\\$&')}%`
       rows = this.db.prepare(
         `SELECT f.path, d.name, f.page, f.text

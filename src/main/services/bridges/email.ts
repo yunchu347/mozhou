@@ -206,6 +206,8 @@ export class EmailBridge implements MessageBridge {
 
   private saveCursor(cursor: EmailCursor): void {
     try {
+      // 与通用 JSONL 桥接相同的残余风险：UID 游标先于 MessageService 落库保存，
+      // 两步之间崩溃会丢本轮邮件；ack 式提交需要改 MessageBridge 接口，1.12 不动。
       this.context.store.setBridgeKv(CURSOR_KEY, cursor)
     } catch {
       // 游标持久化失败不能阻断收信。
@@ -453,9 +455,20 @@ export class EmailBridge implements MessageBridge {
         message: '尚未配置邮箱账号或 IMAP 服务器'
       }
     }
+    const imapState = this.lastState === 'not-configured' ? 'configured' : this.lastState
+    const smtpConfigured = Boolean(normalizeHost(settings.emailSmtpHost))
+    if (!smtpConfigured) {
+      // SMTP 缺失只影响发送，不能把 IMAP 收件状态整块标成未配置。
+      return {
+        ...base,
+        connection: imapState,
+        online: imapState === 'connected',
+        message: `SMTP 未配置，仅能收件不能发送：${this.lastMessage}`
+      }
+    }
     return {
       ...base,
-      connection: this.lastState === 'not-configured' ? 'configured' : this.lastState,
+      connection: imapState,
       online: this.lastState === 'connected',
       message: this.lastMessage
     }

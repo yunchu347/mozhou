@@ -119,7 +119,18 @@ export class PdfTextService {
     const list = listPdfs()
     const seen = new Set<string>()
     let indexed = 0
-    for (const entry of list.items) {
+    // 超限 PDF 不在 items 里，但必须进入索引表并标记 oversized，
+    // 这样 PdfSearchResult.skipped 能明确告诉用户「为什么搜不到这份」。
+    const entries = [
+      ...list.items.map((item) => ({ ...item, state: undefined as PdfTextState | undefined, message: '' })),
+      ...list.skipped.map((item) => ({
+        path: item.path,
+        name: item.name,
+        state: item.state,
+        message: item.message
+      }))
+    ]
+    for (const entry of entries) {
       seen.add(entry.path)
       let stats: ReturnType<typeof statSync>
       try {
@@ -132,7 +143,9 @@ export class PdfTextService {
       if (!force && existing && existing.size === stats.size && existing.mtime === mtime) {
         continue
       }
-      const result = await extractPdfText(entry.path)
+      const result = entry.state
+        ? { state: entry.state, pages: [], message: entry.message }
+        : await extractPdfText(entry.path)
       const record: PdfDocumentRecord = {
         path: entry.path,
         name: entry.name,

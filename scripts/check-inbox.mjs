@@ -100,6 +100,25 @@ const duplicateRead = inbox.readInboxFile(duplicateFile, 'feishu')
 const deduped = inbox.dedupeInboxRecords(duplicateRead.records)
 check('重复 message id 去重', deduped.records.length === 1 && deduped.duplicates === 1, `unique=${deduped.records.length}, dup=${deduped.duplicates}`)
 
+// --- 缺省 id 与 timestamp：messageId 必须稳定 ---
+const noIdFile = join(tempDir(), 'feishu-no-id.jsonl')
+writeJsonl(noIdFile, [{ platform: 'feishu', chat_id: 'c1', chat_name: '无 id 会话', text: '同一行重复读取' }])
+const noIdFirst = inbox.readInboxFile(noIdFile, 'feishu')
+const noIdSecond = inbox.readInboxFile(noIdFile, 'feishu')
+check(
+  '同一行连续读取两次 messageId 相同',
+  noIdFirst.records.length === 1 &&
+    noIdSecond.records.length === 1 &&
+    noIdFirst.records[0].messageId === noIdSecond.records[0].messageId,
+  `first=${noIdFirst.records[0]?.messageId}, second=${noIdSecond.records[0]?.messageId}`
+)
+check(
+  '缺省 timestamp 使用稳定回退时间',
+  noIdFirst.records.length === 1 &&
+    noIdSecond.records.length === 1 &&
+    noIdFirst.records[0].createdAt === noIdSecond.records[0].createdAt
+)
+
 // --- 跨平台串号拒绝 ---
 const crossFile = join(tempDir(), 'feishu-cross.jsonl')
 writeJsonl(crossFile, [
@@ -144,6 +163,48 @@ utimesSync(cursorFile, new Date(2000, 0, 1), new Date(2000, 0, 1))
 stat = statSync(cursorFile)
 const mtimeRollback = inbox.planFileRead(rollbackRead.cursor, { size: stat.size, mtimeMs: stat.mtimeMs })
 check('mtime 变旧触发回退', mtimeRollback.mode === 'full' && mtimeRollback.reason === 'cursor_rollback')
+
+// --- 单轮记录上限：只消费上限内的行，下一轮继续 ---
+const limitFile = join(tempDir(), 'feishu-limit.jsonl')
+writeJsonl(limitFile, [
+  { ...base, id: 'limit-1', text: '第一条' },
+  { ...base, id: 'limit-2', text: '第二条' },
+  { ...base, id: 'limit-3', text: '第三条' }
+])
+const limitFirst = inbox.readInboxFile(limitFile, 'feishu', undefined, { maxRecords: 2 })
+check(
+  '3 行文件 maxRecords=2：首轮 2 条',
+  limitFirst.records.length === 2 && limitFirst.records.map((record) => record.messageId).join(',') === 'limit-1,limit-2',
+  `records=${limitFirst.records.length}`
+)
+check('maxRecords 命中时游标只消费 2 行', limitFirst.cursor.lineCount === 2, `lineCount=${limitFirst.cursor.lineCount}`)
+const limitSecond = inbox.readInboxFile(limitFile, 'feishu', limitFirst.cursor, { maxRecords: 2 })
+check(
+  '3 行文件 maxRecords=2：次轮读到第 3 条',
+  limitSecond.records.length === 1 && limitSecond.records[0].messageId === 'limit-3',
+  `records=${limitSecond.records.length}`
+)
+check('maxRecords 续读后游标到文件末尾', limitSecond.cursor.lineCount === 3, `lineCount=${limitSecond.cursor.lineCount}`)
+
+// 一行是数组（批量消息）时，上限命中后也要从行内下一条候选继续。
+const batchFile = join(tempDir(), 'feishu-batch.jsonl')
+writeJsonl(batchFile, [
+  JSON.stringify([
+    { ...base, id: 'batch-1' },
+    { ...base, id: 'batch-2' },
+    { ...base, id: 'batch-3' }
+  ])
+])
+const batchFirst = inbox.readInboxFile(batchFile, 'feishu', undefined, { maxRecords: 2 })
+const batchSecond = inbox.readInboxFile(batchFile, 'feishu', batchFirst.cursor, { maxRecords: 2 })
+check(
+  '数组行 maxRecords=2：首轮 2 条、次轮 1 条',
+  batchFirst.records.length === 2 &&
+    batchFirst.cursor.itemIndex === 2 &&
+    batchSecond.records.length === 1 &&
+    batchSecond.records[0].messageId === 'batch-3',
+  `first=${batchFirst.records.length}, itemIndex=${batchFirst.cursor.itemIndex}, second=${batchSecond.records.length}`
+)
 
 // --- 超限文件 / 超长行 / 超长正文 ---
 const bigFile = join(tempDir(), 'feishu-big.jsonl')

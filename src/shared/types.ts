@@ -272,6 +272,8 @@ export interface LmsSyncResult {
   courses: LmsCourse[]
   tasks: AssignmentTask[]
   seenTaskIds: string[]
+  /** 本轮同步前本地尚不存在的任务 id；必须在 mergeSyncedTask 之前计算。 */
+  newTaskIds?: string[]
   message: string
 }
 
@@ -308,6 +310,8 @@ export interface PdfEntry {
 /** `pdf:list` 返回：可读 PDF 与生效的根目录（供 UI 提示"在哪里找文件"）。 */
 export interface PdfListResult {
   items: PdfEntry[]
+  /** 目录内存在但无法索引/阅读的 PDF（如超过 100MB），供索引结果原样上报。 */
+  skipped: PdfIndexStateItem[]
   roots: string[]
 }
 

@@ -111,6 +111,9 @@ export class GenericJsonlBridge implements MessageBridge {
       if (result.unchanged) unchangedFiles += 1
       nextFiles[name] = result.cursor
     }
+    // 残余风险（1.12.0 不强行改协议）：游标在 MessageService 把消息写入数据库
+    // 之前就落库；若进程恰好在 saveCursors 与 persist 之间崩溃，本轮已读记录会
+    // 丢到下一次文件变更。彻底修复需要 ack 式两阶段游标，留待 1.13。
     this.saveCursors({ version: INBOX_CURSOR_VERSION, files: nextFiles })
 
     const deduped = dedupeInboxRecords(records)

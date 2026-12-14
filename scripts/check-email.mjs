@@ -49,6 +49,11 @@ check('线程 id 支持 email:private:<address>', /email:private:/.test(bridge))
 check('线程 id 支持 email:system', /'email:system'/.test(bridge))
 check('连接失败返回 error 状态', /connection:\s*'error'/.test(bridge) && /IMAP 连接失败/.test(bridge))
 check('不把密码写入日志', !/console\.(log|error|warn)/.test(bridge))
+const emailStatusBody = bridge.slice(bridge.indexOf('async status()'), bridge.indexOf('async sendText'))
+check(
+  'SMTP 未配置时给出明确警告且不阻断 IMAP 收件',
+  /emailSmtpHost/.test(emailStatusBody) && /SMTP 未配置/.test(emailStatusBody) && /connection:\s*imapState/.test(emailStatusBody)
+)
 
 const messages = read('src/main/services/messages.ts')
 check('messages.ts 注册 EmailBridge', /new EmailBridge\(/.test(messages))
