@@ -52,10 +52,13 @@ export class CampusService {
    * 或重连之后不会把同一次跳变重复写两遍。
    */
   private commitStatus(next: CampusStatus, manual = false): void {
-    const previousOnline = this.lastAuditedOnline ?? this.last.online
+    // null 表示应用启动后还没建立过基线；首次探测只建立基线，不写
+    // 「离线→在线」伪跳变。真正的状态变化从第二次探测开始比较。
+    const previousOnline = this.lastAuditedOnline
     this.last = next
-    const changed = previousOnline !== next.online
     this.lastAuditedOnline = next.online
+    if (previousOnline === null && !manual) return
+    const changed = previousOnline !== null && previousOnline !== next.online
     if (!changed && !manual) return
     const reason = manual ? '手动探测' : next.online ? '离线→在线' : '在线→离线'
     this.store.audit('campus.status', 'campus', `${reason}：${next.message}`)

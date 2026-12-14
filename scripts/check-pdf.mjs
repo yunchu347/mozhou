@@ -64,7 +64,11 @@ check('pdf 服务必须拒绝 webview', /will-attach-webview/.test(pdfService))
 check('pdf 服务打开前必须经过 assertOpenablePdf', /assertOpenablePdf\(target\)/.test(pdfService))
 check('pdf 服务目录根仅下载目录与 Mozhou 子目录', /app\.getPath\('downloads'\)/.test(pdfService) && /join\(downloads, 'Mozhou'\)/.test(pdfService))
 check('pdf 服务体积上限经由 isOversizedPdf', /isOversizedPdf\(/.test(pdfService))
-check('pdf 列表不放行超限文件', /isOversizedPdf\(stats\.size\)[\s\S]{0,40}continue/.test(pdfService))
+check(
+  'pdf 列表把超限文件归入 skipped 而不放行到 items',
+  /isOversizedPdf\(stats\.size\)[\s\S]{0,140}skipped\.push\(/.test(pdfService) &&
+    /state:\s*'oversized'/.test(pdfService)
+)
 check('pdf 服务对非 .pdf 抛错', /只能打开 PDF 文件|isPdfPath\(target\)/.test(pdfService))
 
 // --- 2b. PDF 全文检索：提取服务 + FTS5 + 裸状态 ---
@@ -81,8 +85,19 @@ check('database 建 pdf_documents 表', /CREATE TABLE IF NOT EXISTS pdf_document
 check('database 建 pdf_pages_fts trigram 索引', /CREATE VIRTUAL TABLE IF NOT EXISTS pdf_pages_fts USING fts5\([\s\S]{0,120}tokenize='trigram'/.test(database))
 check('database 建 pdf_pages 兜底表', /CREATE TABLE IF NOT EXISTS pdf_pages\b/.test(database))
 check('database 提供页级 searchPdfPages', /searchPdfPages\(query: string/.test(database))
+const searchPdfBody = database.slice(database.indexOf('searchPdfPages(query: string'), database.indexOf('markThreadRead'))
+check(
+  'FTS 查询异常时必须强制 LIKE 回退',
+  /ftsFailed\s*=\s*true/.test(searchPdfBody) && /ftsFailed\s*\|\|/.test(searchPdfBody)
+)
 check('types 定义 PdfTextState', /export type PdfTextState/.test(types))
 check('types 定义 PdfSearchResult', /export interface PdfSearchResult/.test(types))
+check(
+  '索引结果把 oversized PDF 纳入 skipped',
+  /skipped:\s*PdfIndexStateItem\[\]/.test(types) &&
+    /list\.skipped\.map/.test(pdfTextService) &&
+    /state:\s*entry\.state/.test(pdfTextService)
+)
 check('pdfText 服务不触碰内置 viewer 的 plugins 开关', !/plugins:\s*true/.test(pdfTextService))
 check('openPdf 支持 #page=N 跳页片段', /#page=\$\{safePage\}/.test(pdfService))
 

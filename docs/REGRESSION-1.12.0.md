@@ -80,3 +80,4 @@
 - 未做 14 页全量 CUA 验收：集成阶段仅四项新 UI 冒烟，最终以 lead 的 CUA 逐页结果为准。
 - 未运行 `release.ps1`、未 bump 安装包：本版只落版本号与文档，安装包哈希与 `installed.json` 待 `pnpm release` 阶段生成。
 - `release/` 目录被 `.gitignore` 忽略：`release/notes-1.12.0.md` 只落盘副本，不随提交入库。
+- **桥接游标先于消息落库（WP5 EmailBridge / WP7 GenericJsonlBridge 共用）**：两个桥接都在 `sync()` 返回前保存 IMAP UID / JSONL 文件游标，`MessageService.persist(snapshot)` 随后才写 SQLite。进程若在两步之间崩溃，本轮已读消息不会入库，且游标已经前移，下一轮不会重读。彻底修复需要把 `MessageBridge.sync` 改成「读快照 + ack 提交游标」两阶段接口并同步改 `messages.ts`，属于跨适配器协议改动，1.12.0 复审版不强行改；已在上游代码注释与本文件记录残余风险，建议 1.13 统一处理。

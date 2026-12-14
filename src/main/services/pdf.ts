@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, type WebContents } from 'electron'
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import type { PdfEntry, PdfListResult, PdfOpenResult } from '../../shared/types'
+import type { PdfEntry, PdfIndexStateItem, PdfListResult, PdfOpenResult } from '../../shared/types'
 import { logWarn } from './logger'
 import { isAllowedPdfPath, isOversizedPdf, isPdfPath, MAX_PDF_BYTES } from '../security'
 
@@ -59,6 +59,7 @@ export function assertOpenablePdf(target: string): string {
 /** 列出下载目录内可读的 PDF（仅下载根与其 Mozhou 子目录，不递归）。 */
 export function listPdfs(): PdfListResult {
   const byPath = new Map<string, PdfEntry>()
+  const skipped: PdfIndexStateItem[] = []
   for (const dir of pdfRoots()) {
     if (!existsSync(dir)) continue
     let names: string[]
@@ -73,7 +74,15 @@ export function listPdfs(): PdfListResult {
       try {
         const stats = statSync(full)
         if (!stats.isFile()) continue
-        if (isOversizedPdf(stats.size)) continue
+        if (isOversizedPdf(stats.size)) {
+          skipped.push({
+            path: full,
+            name,
+            state: 'oversized',
+            message: `PDF 超过大小上限（${Math.round(MAX_PDF_BYTES / 1024 / 1024)}MB），无法建立文本索引`
+          })
+          continue
+        }
         byPath.set(full, {
           path: full,
           name,
@@ -86,7 +95,8 @@ export function listPdfs(): PdfListResult {
     }
   }
   const items = [...byPath.values()].sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt))
-  return { items, roots: pdfRoots() }
+  skipped.sort((a, b) => a.name.localeCompare(b.name))
+  return { items, skipped, roots: pdfRoots() }
 }
 
 /** 弹「打开文件」对话框只选 PDF，选中后登记放行并返回路径（取消返回 null）。 */

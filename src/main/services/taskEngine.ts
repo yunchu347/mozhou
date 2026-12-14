@@ -91,7 +91,10 @@ export class TaskEngine {
     const known = new Set(this.store.listTasks().map((task) => task.id))
     // 同步结果只补 LMS 元数据；状态、草稿、审校、回执一律以本地为准。
     for (const task of result.tasks) this.store.mergeSyncedTask(task)
-    const fresh = result.tasks.filter((task) => !known.has(task.id))
+    // newTaskIds 由 lms.sync 在合并前算好；旧调用方未提供时才退回本地快照差集。
+    const fresh = result.newTaskIds
+      ? result.tasks.filter((task) => result.newTaskIds?.includes(task.id))
+      : result.tasks.filter((task) => !known.has(task.id))
     if (existingCount > 0 && fresh.length) {
       const first = fresh[0]
       const title = fresh.length === 1 ? first.title : `${fresh.length} 项新任务`

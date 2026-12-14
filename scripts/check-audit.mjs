@@ -67,6 +67,7 @@ check(
 check('database 不得重建 audit_logs 表', !/DROP TABLE IF EXISTS audit_logs/i.test(databaseSource))
 check('campus.status 审计只能集中在一处决策', (campusSource.match(/this\.store\.audit\('campus\.status'/g) || []).length === 1)
 check('campus 必须比较前后在线状态', /previousOnline\s*!==\s*next\.online/.test(campusSource))
+check('campus 审计基线必须是 unknown 初态', /lastAuditedOnline:\s*boolean\s*\|\s*null\s*=\s*null/.test(campusSource))
 check('AuditPage 必须有显示心跳开关', /显示心跳/.test(auditPage) && /showHeartbeats/.test(auditPage))
 check('AuditPage 默认排除心跳', /excludeHeartbeats:\s*!showHeartbeats/.test(auditPage))
 const excludeCalls = (auditPage.match(/excludeHeartbeats:\s*!showHeartbeats/g) || []).length
@@ -130,14 +131,14 @@ try {
 
   const countStatus = () => store.countAuditLogs({ actionPrefix: 'campus.status', excludeHeartbeats: false })
 
-  // 100 次稳定在线 probe：只有首次 false→true 跳变允许落一条。
+  // 100 次稳定在线 probe：首次探测只建立基线，不得写「离线→在线」伪跳变。
   const stableBase = countStatus()
   for (let i = 0; i < 100; i += 1) {
     service.lastProbeAt = 0
     await service.probe()
   }
   const stableAdded = countStatus() - stableBase
-  check('100 次稳定在线 probe 新增审计必须 ≤2 条', stableAdded <= 2, `实际 ${stableAdded}`)
+  check('首次在线探测不得写伪跳变审计', stableAdded === 0, `实际 ${stableAdded}`)
 
   // 在线 → 离线：恰好一条。
   probeResult = { ok: true, online: false, message: '校园网未登录' }

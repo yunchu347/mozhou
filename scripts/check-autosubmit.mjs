@@ -217,6 +217,12 @@ check(
   'openManualWindow 草稿为空必须拒绝',
   /if \(!content\)[\s\S]{0,160}VALIDATION_FAILED/.test(manualWindowBody)
 )
+const openDraftBody = block(lms, 'async openDraftWindow(', 'const win = new BrowserWindow')
+check(
+  'openDraftWindow 必须通过 LMS 同源解析器选择 URL',
+  /resolveLmsDraftUrl\(task\.url/.test(openDraftBody) &&
+    /export function resolveLmsDraftUrl[\s\S]{0,900}new URL\(/.test(lms)
+)
 check(
   '附件/视频任务不得自动提交',
   /task\.type === 'file-upload' \|\| task\.type === 'video'\) return false/.test(autoSubmit)
@@ -258,6 +264,13 @@ const lmsSyncBody = block(lms, 'async sync(options', 'async submitText')
 check(
   'lms.sync 必须走 mergeSyncedTask，不得整行 upsertTask',
   /mergeSyncedTask\(/.test(lmsSyncBody) && !/\.upsertTask\(/.test(lmsSyncBody)
+)
+const newTaskIndex = lmsSyncBody.indexOf('newTaskIds')
+const mergeTaskIndex = lmsSyncBody.indexOf('mergeSyncedTask(')
+check(
+  'lms.sync 必须在 mergeSyncedTask 之前计算 newTaskIds',
+  newTaskIndex >= 0 && mergeTaskIndex >= 0 && newTaskIndex < mergeTaskIndex,
+  `newTaskIds=${newTaskIndex}, merge=${mergeTaskIndex}`
 )
 const applySyncBody = block(taskEngine, 'applySync(result: LmsSyncResult)', 'reconcile(seenTaskIds')
 check(
@@ -687,10 +700,29 @@ check(
     getCachedCourses: () => [],
     getCachedProfile: () => null
   }
-  const { LmsService } = loadModule('src/main/services/lms.ts', {
+  const lmsModule = loadModule('src/main/services/lms.ts', {
     electron: electronMock,
     './database': { Store: class {} }
   })
+  const { LmsService } = lmsModule
+  const fallbackDraftUrl = 'https://lms.ahmu.edu.cn/#/course/1/learning-activity/100'
+  check(
+    'resolveLmsDraftUrl 保留合法 LMS URL',
+    lmsModule.resolveLmsDraftUrl('https://lms.ahmu.edu.cn/activity/100', fallbackDraftUrl) ===
+      'https://lms.ahmu.edu.cn/activity/100'
+  )
+  check(
+    'resolveLmsDraftUrl 拒绝外部站点',
+    lmsModule.resolveLmsDraftUrl('https://evil.example.com/activity/100', fallbackDraftUrl) === fallbackDraftUrl
+  )
+  check(
+    'resolveLmsDraftUrl 拒绝非 http(s) 协议',
+    lmsModule.resolveLmsDraftUrl('javascript:alert(1)', fallbackDraftUrl) === fallbackDraftUrl
+  )
+  check(
+    'resolveLmsDraftUrl 接受 LMS 相对路径',
+    lmsModule.resolveLmsDraftUrl('/activity/100', fallbackDraftUrl) === 'https://lms.ahmu.edu.cn/activity/100'
+  )
   const service = new LmsService(storeMock)
   const task = makeTask()
   const originalFetch = globalThis.fetch
@@ -868,6 +900,36 @@ check(
         afterEngine?.draft?.content === '原始正文不可动' &&
         afterEngine?.title === '引擎同步标题'
     )
+
+    const notifications = []
+    const engine2 = new TaskEngine(
+      store,
+      {},
+      { notify: (...args) => notifications.push(args) },
+      () => store.getSettings()
+    )
+    engine2.applySync({
+      authenticated: true,
+      courses: [],
+      tasks: [
+        {
+          ...makeTask({
+            id: 'sync-new-notify',
+            status: 'detected',
+            detectedAt: '2026-04-02T00:00:00.000Z',
+            title: '全新的同步任务',
+            reviewPasses: []
+          }),
+          draft: undefined
+        }
+      ],
+      seenTaskIds: [...store.listTasks().map((task) => task.id), 'sync-new-notify'],
+      newTaskIds: ['sync-new-notify']
+    })
+    check(
+      '运行时：applySync 对新任务触发通知',
+      notifications.filter((args) => args[0] === '墨舟 · 新任务').length === 1
+    )
   } finally {
     store.close()
     rmSync(tempRoot, { recursive: true, force: true })
@@ -889,6 +951,7 @@ check(
     getCachedProfile: () => ({ name: '同学', school: '安徽医科大学', source: 'local' }),
     saveCourses: () => {},
     saveProfile: () => {},
+    listTasks: () => [],
     mergeSyncedTask: (task) => merged.push(task),
     upsertTask: () => {
       upserts += 1
@@ -929,6 +992,10 @@ check(
       merged[0]?.id === 'lms-1-100' && merged[0]?.status === 'detected'
     )
     check('运行时：lms.sync 返回任务清单', result.authenticated === true && result.tasks.length === 1)
+    check(
+      '运行时：lms.sync 返回合并前计算的新任务 id',
+      Array.isArray(result.newTaskIds) && result.newTaskIds.includes('lms-1-100')
+    )
   } finally {
     globalThis.fetch = originalFetch
   }

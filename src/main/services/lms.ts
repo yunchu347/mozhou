@@ -80,6 +80,24 @@ async function mapLimit<T, R>(items: T[], limit: number, task: (item: T) => Prom
   return results
 }
 
+/**
+ * 只允许打开 LMS 同源地址。task.url 来自远端数据，不能让浏览器窗口加载
+ * 任意外部站点；非法或非 http(s) 地址一律回退到内置 LMS 作业路径。
+ */
+export function resolveLmsDraftUrl(taskUrl: string | undefined, fallback: string): string {
+  const raw = String(taskUrl ?? '').trim()
+  if (!raw) return fallback
+  try {
+    const url = new URL(raw, LMS)
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return fallback
+    if (url.hostname !== 'lms.ahmu.edu.cn') return fallback
+    if (url.username || url.password) return fallback
+    return url.toString()
+  } catch {
+    return fallback
+  }
+}
+
 function cleanCourseName(value: string): string {
   return value.replace(/\{\{[^}]+\}\}/g, '').trim() || value
 }
@@ -209,10 +227,10 @@ export class LmsService {
     const force = options.force === true
     const coursesResponse = await getJson('/api/my-courses')
     if (coursesResponse.status === 401 || coursesResponse.status === 403) {
-      return { authenticated: false, courses: [], tasks: [], seenTaskIds: [], message: 'LMS 登录态已失效，请在应用内完成统一身份认证' }
+      return { authenticated: false, courses: [], tasks: [], seenTaskIds: [], newTaskIds: [], message: 'LMS 登录态已失效，请在应用内完成统一身份认证' }
     }
     if (coursesResponse.status !== 200) {
-      return { authenticated: false, courses: [], tasks: [], seenTaskIds: [], message: `LMS 返回 ${coursesResponse.status}` }
+      return { authenticated: false, courses: [], tasks: [], seenTaskIds: [], newTaskIds: [], message: `LMS 返回 ${coursesResponse.status}` }
     }
     const courses = mapCourses(coursesResponse.body)
     this.cachedCourses = courses
@@ -245,6 +263,15 @@ export class LmsService {
       for (const task of tasksForCourse) taskMap.set(task.id, task)
     }
     const tasks = [...taskMap.values()]
+    // 必须在合并写入之前记录「本轮新增」；若先 mergeSyncedTask，所有任务都已
+    // 落库，taskEngine 再算 known/fresh 会恒为空，新任务通知永远不触发。
+    let newTaskIds: string[] = []
+    try {
+      const knownTaskIds = new Set(this.store.listTasks().map((task) => task.id))
+      newTaskIds = tasks.filter((task) => !knownTaskIds.has(task.id)).map((task) => task.id)
+    } catch {
+      // 兼容不含 listTasks 的旧存储/测试桩：退化为不报新任务，不能阻断同步。
+    }
     // 同步只合并 LMS 元数据，不能把已 approved/awaiting-review 的本地状态冲回 detected。
     for (const task of tasks) this.store.mergeSyncedTask(task)
     for (const course of courses) {
@@ -256,6 +283,7 @@ export class LmsService {
       courses,
       tasks,
       seenTaskIds: tasks.map((task) => task.id),
+      newTaskIds,
       message: tasks.length ? `已发现 ${tasks.length} 项待处理任务` : '当前没有新的待处理任务'
     }
   }
@@ -330,9 +358,8 @@ export class LmsService {
    * 返回是否填进去了，不假装提交。
    */
   async openDraftWindow(task: AssignmentTask, content: string): Promise<{ filled: boolean; message: string }> {
-    const target = task.url && /^https?:/i.test(task.url)
-      ? task.url
-      : `${LMS}/#/course/${task.courseId}/learning-activity/${task.activityId}`
+    const fallback = `${LMS}/#/course/${task.courseId}/learning-activity/${task.activityId}`
+    const target = resolveLmsDraftUrl(task.url, fallback)
     const win = new BrowserWindow({
       width: 1080,
       height: 820,
