@@ -396,7 +396,8 @@
 /* --- Mozhou host rules for DawnUI stages --- */
 .dz-root { --spring: cubic-bezier(.34, 1.56, .64, 1); --font: inherit; color: #eee; }
 .dz-root .stage { position: relative; width: 160px; height: 136px; display: grid; place-items: center; }
-.dz-tile-stage { display: grid; place-items: center; }
-.dz-tile-stage > .dz-root, .dz-detail-host > .dz-root { zoom: var(--dz-zoom, 1); }
+.dz-root { contain: strict; }
+.dz-tile-stage { display: grid; place-items: center; contain: layout paint; }
+.dz-tile-stage > .dz-root, .dz-detail-host > .dz-root { zoom: var(--dz-zoom, 1); width: 160px; height: 136px; }
 .dz-root.z-inner { position: relative; width: 160px; height: 136px; }
 .dz-root.z-inner > .stage { position: absolute; inset: 0; display: grid; place-items: center; }

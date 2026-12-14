@@ -1,17 +1,21 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppIcon } from '../icons'
 import {
   DAWN_SET_ABOUT,
   DAWN_TYPE_BY_SET,
   DAWN_TYPES,
+  acquireLabMount,
   dawn,
+  disposeAllLabMounts,
+  disposeAllSlots,
+  labMountStats,
   mountDawn,
   needsInner,
+  releaseLabMount,
   setReducedMotion,
-  startClock,
+  stopClock,
   trackedTimerCount,
   type DawnItem,
-  type DawnMount,
   type DawnSet
 } from '../dawnui'
 
@@ -25,6 +29,19 @@ interface Entry {
 }
 
 type Mode = 'all' | 'hands' | 'auto'
+
+/* Mount a tile when it comes within 240px of the viewport; dispose it only once it is 640px away.
+   The gap is the hysteresis band that keeps a tile from thrashing while the user scrolls. */
+const LAB_MOUNT_MARGIN = 240
+const LAB_UNMOUNT_MARGIN = 640
+
+/* The 180-tile grid is taller than 14,000px. Keeping every tile in the layout makes Chrome
+   recompute the whole grid whenever one animated component changes a layout property, so only
+   the rows near the scroll viewport stay in the DOM; the outer element carries the full height. */
+const LAB_ROW_HEIGHT = 328
+const LAB_COLUMN_MIN = 232
+const LAB_COLUMN_GAP = 18
+const LAB_OVERSCAN_ROWS = 1
 
 function readFilters(): { q: string; type: string; set: string; mode: Mode } {
   const params = new URLSearchParams(window.location.search)
@@ -41,30 +58,116 @@ function setNo(set: DawnSet): string {
   return set.no || set.id
 }
 
+function VirtualDawnGrid({
+  entries,
+  renderTile
+}: {
+  entries: Entry[]
+  renderTile: (entry: Entry) => JSX.Element
+}): JSX.Element {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const [box, setBox] = useState({ scrollTop: 0, top: 150, height: 800, width: 1048 })
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    let scroller: HTMLElement | Window = window
+    let parent = host.parentElement
+    while (parent) {
+      const style = getComputedStyle(parent)
+      if (/(auto|scroll)/.test(style.overflowY)) {
+        scroller = parent
+        break
+      }
+      parent = parent.parentElement
+    }
+    const measure = () => {
+      const rect = host.getBoundingClientRect()
+      const scrollerTop = scroller instanceof Window ? 0 : (scroller as HTMLElement).getBoundingClientRect().top
+      const scrollTop = scroller instanceof Window ? window.scrollY : (scroller as HTMLElement).scrollTop
+      const height = scroller instanceof Window ? window.innerHeight : (scroller as HTMLElement).clientHeight
+      setBox({ scrollTop, top: scrollTop + rect.top - scrollerTop, height, width: rect.width })
+    }
+    measure()
+    const target: HTMLElement | Window = scroller
+    target.addEventListener('scroll', measure, { passive: true })
+    window.addEventListener('resize', measure)
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(measure)
+    observer?.observe(host)
+    return () => {
+      target.removeEventListener('scroll', measure)
+      window.removeEventListener('resize', measure)
+      observer?.disconnect()
+    }
+  }, [])
+
+  const columns = Math.max(1, Math.floor((box.width + LAB_COLUMN_GAP) / (LAB_COLUMN_MIN + LAB_COLUMN_GAP)))
+  const rows = Math.max(1, Math.ceil(entries.length / columns))
+  const startRow = Math.min(
+    rows - 1,
+    Math.max(0, Math.floor((box.scrollTop - box.top - box.height * 0.25) / LAB_ROW_HEIGHT) - LAB_OVERSCAN_ROWS)
+  )
+  const endRow = Math.min(rows, Math.ceil((box.scrollTop - box.top + box.height * 1.25) / LAB_ROW_HEIGHT) + LAB_OVERSCAN_ROWS)
+  const start = startRow * columns
+  const end = Math.min(entries.length, endRow * columns)
+  const totalHeight = Math.max(0, rows * LAB_ROW_HEIGHT - LAB_COLUMN_GAP)
+
+  return (
+    <div ref={hostRef} className="dz-grid dz-grid-virtual" style={{ position: 'relative', display: 'block', height: totalHeight }}>
+      <div
+        style={{
+          position: 'absolute',
+          top: startRow * LAB_ROW_HEIGHT,
+          left: 0,
+          right: 0,
+          display: 'grid',
+          gridTemplateColumns: `repeat(${columns}, minmax(${LAB_COLUMN_MIN}px, 1fr))`,
+          gap: LAB_COLUMN_GAP
+        }}
+      >
+        {entries.slice(start, end).map((entry) => renderTile(entry))}
+      </div>
+    </div>
+  )
+}
+
 function DawnTile({ entry, onOpen }: { entry: Entry; onOpen: (entry: Entry) => void }): JSX.Element {
   const hostRef = useRef<HTMLDivElement | null>(null)
-  const mountRef = useRef<DawnMount | null>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     const host = hostRef.current
     if (!host) return
-    const observer = new IntersectionObserver(
-      (list) => {
-        for (const hit of list) {
-          if (!hit.isIntersecting || mountRef.current) continue
-          const mount = mountDawn(entry.set, entry.i, host, { owner: `lab:${entry.sid}:${entry.i}` })
-          mountRef.current = mount
-          if (mount.failed) setError(mount.failed instanceof Error ? mount.failed.message : String(mount.failed))
+    const key = `lab:${entry.sid}:${entry.i}`
+    let active = true
+    const request = () => {
+      acquireLabMount(
+        { key, host, set: entry.set, index: entry.i, owner: key },
+        (failed) => {
+          if (active) setError(failed instanceof Error ? failed.message : String(failed))
         }
+      )
+    }
+    const drop = () => releaseLabMount(key)
+    const mountObserver = new IntersectionObserver(
+      (list) => {
+        for (const hit of list) if (hit.isIntersecting) request()
       },
-      { rootMargin: '200px 0px' }
+      { rootMargin: `${LAB_MOUNT_MARGIN}px 0px`, threshold: 0 }
     )
-    observer.observe(host)
+    const releaseObserver = new IntersectionObserver(
+      (list) => {
+        for (const hit of list) if (!hit.isIntersecting) drop()
+      },
+      { rootMargin: `${LAB_UNMOUNT_MARGIN}px 0px`, threshold: 0 }
+    )
+    mountObserver.observe(host)
+    releaseObserver.observe(host)
     return () => {
-      observer.disconnect()
-      mountRef.current?.dispose()
-      mountRef.current = null
+      active = false
+      mountObserver.disconnect()
+      releaseObserver.disconnect()
+      releaseLabMount(key)
     }
   }, [entry])
 
@@ -157,7 +260,7 @@ export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
   const [setFilter, setSetFilter] = useState(initial.set)
   const [mode, setMode] = useState<Mode>(initial.mode)
   const [detail, setDetail] = useState<Entry | null>(null)
-  const [timers, setTimers] = useState(0)
+  const [stats, setStats] = useState({ timers: 0, mounted: 0, queued: 0 })
 
   const entries = useMemo<Entry[]>(() => {
     const list: Entry[] = []
@@ -188,13 +291,17 @@ export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
     })
   }, [entries, query, type, setFilter, mode])
 
-  useEffect(() => {
-    startClock()
-  }, [])
-
-  useEffect(() => {
+  useLayoutEffect(() => {
     setReducedMotion(reduced)
   }, [reduced])
+
+  useEffect(() => {
+    return () => {
+      disposeAllLabMounts()
+      disposeAllSlots()
+      stopClock()
+    }
+  }, [])
 
   useEffect(() => {
     const params = new URLSearchParams()
@@ -207,7 +314,17 @@ export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
   }, [query, type, setFilter, mode])
 
   useEffect(() => {
-    const timer = window.setInterval(() => setTimers(trackedTimerCount()), 2000)
+    const update = () => {
+      const mounts = labMountStats()
+      const timers = trackedTimerCount()
+      setStats((previous) => (
+        previous.timers === timers && previous.mounted === mounts.mounted && previous.queued === mounts.queued
+          ? previous
+          : { timers, mounted: mounts.mounted, queued: mounts.queued }
+      ))
+    }
+    update()
+    const timer = window.setInterval(update, 1000)
     return () => window.clearInterval(timer)
   }, [])
 
@@ -220,7 +337,7 @@ export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
           <div className="card-title">动效组件库</div>
           <div className="card-note">
             DawnUI 全部 {entries.length} 个组件，本页实时运行；点开任意卡片可放大并亲手操作。
-            已挂载 {visible.length} 个 · 跟踪计时器 {timers}
+            已挂载 {stats.mounted} 个 · 排队 {stats.queued} 个 · 跟踪计时器 {stats.timers}
           </div>
         </div>
       </header>
@@ -264,11 +381,10 @@ export function MotionLabPage({ reduced }: { reduced: boolean }): JSX.Element {
       </div>
 
       {visible.length ? (
-        <div className="dz-grid">
-          {visible.map((entry) => (
-            <DawnTile key={`${entry.sid}:${entry.i}`} entry={entry} onOpen={setDetail} />
-          ))}
-        </div>
+        <VirtualDawnGrid
+          entries={visible}
+          renderTile={(entry) => <DawnTile key={`${entry.sid}:${entry.i}`} entry={entry} onOpen={setDetail} />}
+        />
       ) : (
         <div className="empty">没有匹配的组件。</div>
       )}

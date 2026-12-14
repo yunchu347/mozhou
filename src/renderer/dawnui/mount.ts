@@ -1,4 +1,4 @@
-import { dawn, release, releaseOwner, retain, SHARED_ENGINE_SETS, withOwner, type DawnSet } from './runtime'
+import { dawn, pruneDeadTicks, release, releaseOwner, retain, SHARED_ENGINE_SETS, withOwner, type DawnSet } from './runtime'
 
 export interface DawnMountOptions {
   /** Adds the `z-inner` class, which is what sets 06/07 check before accepting pointer and keyboard input. */
@@ -54,6 +54,7 @@ export function mountDawn(set: DawnSet, index: number, host: HTMLElement, option
         for (let i = tickStart; i < dawn.ticks.length; i += 1) {
           if (dawn.ticks[i].owner === owner) dawn.ticks[i].dead = true
         }
+        pruneDeadTicks()
       }
       releaseOwner(owner)
       root.remove()
