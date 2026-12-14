@@ -33,8 +33,8 @@ type DatabaseInstance = {
   close(): void
 }
 
-const require = createRequire(__filename)
-const { DatabaseSync } = require('node:sqlite') as {
+const nodeRequire = createRequire(__filename)
+const { DatabaseSync } = nodeRequire('node:sqlite') as {
   DatabaseSync: new (path: string) => DatabaseInstance
 }
 
@@ -134,7 +134,7 @@ export class Store {
         id TEXT PRIMARY KEY, course_id INTEGER, course_name TEXT, activity_id INTEGER,
         title TEXT, type TEXT, status TEXT, published_at TEXT, detected_at TEXT,
         due_at TEXT, review_passes TEXT, artifacts TEXT, needs_user INTEGER,
-        note TEXT, updated_at TEXT
+        note TEXT, url TEXT, updated_at TEXT
       );
       CREATE TABLE IF NOT EXISTS notifications (
         id TEXT PRIMARY KEY, title TEXT, body TEXT, kind TEXT, created_at TEXT, read INTEGER
@@ -249,7 +249,8 @@ export class Store {
     for (const [name, type] of [
       ['brief', 'TEXT'],
       ['draft', 'TEXT'],
-      ['submission', 'TEXT']
+      ['submission', 'TEXT'],
+      ['url', 'TEXT']
     ] as const) {
       if (!taskColumns.some((column) => column.name === name)) {
         this.db.exec(`ALTER TABLE tasks ADD COLUMN ${name} ${type}`)
@@ -962,7 +963,7 @@ export class Store {
       `SELECT id, course_id AS courseId, course_name AS courseName, activity_id AS activityId,
               title, type, status, published_at AS publishedAt, detected_at AS detectedAt,
               due_at AS dueAt, review_passes AS reviewPasses, artifacts, needs_user AS needsUser,
-              note, brief, draft, submission, updated_at AS updatedAt
+              note, brief, draft, submission, url, updated_at AS updatedAt
        FROM tasks ORDER BY COALESCE(due_at, published_at, detected_at) ASC`
     ).all() as Array<Record<string, unknown>>
     return rows.map((row) => ({
@@ -984,7 +985,8 @@ export class Store {
       draft: row.draft ? (JSON.parse(String(row.draft)) as AssignmentTask['draft']) : undefined,
       submission: row.submission
         ? (JSON.parse(String(row.submission)) as AssignmentTask['submission'])
-        : undefined
+        : undefined,
+      url: row.url ? String(row.url) : undefined
     }))
   }
 
@@ -992,8 +994,8 @@ export class Store {
     this.db.prepare(
       `INSERT OR REPLACE INTO tasks
        (id, course_id, course_name, activity_id, title, type, status, published_at, detected_at,
-        due_at, review_passes, artifacts, needs_user, note, brief, draft, submission, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        due_at, review_passes, artifacts, needs_user, note, brief, draft, submission, url, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       task.id,
       task.courseId,
@@ -1012,7 +1014,41 @@ export class Store {
       task.brief ?? null,
       task.draft ? JSON.stringify(task.draft) : null,
       task.submission ? JSON.stringify(task.submission) : null,
+      task.url ?? null,
       new Date().toISOString()
+    )
+  }
+
+  /**
+   * 同步专用：只合并来自 LMS 的元数据，绝不覆盖本地流程状态与用户资产。
+   * 已存在任务保留 status / reviewPasses / artifacts / needsUser / note /
+   * detectedAt / draft / submission；只有库里没有的任务才按 detected 建档。
+   */
+  mergeSyncedTask(task: AssignmentTask): void {
+    const existing = this.db.prepare('SELECT id FROM tasks WHERE id = ?').get(task.id) as
+      | { id: string }
+      | undefined
+    if (!existing) {
+      this.upsertTask({ ...task, status: 'detected' })
+      return
+    }
+    this.db.prepare(
+      `UPDATE tasks SET course_id = ?, course_name = ?, activity_id = ?, title = ?, type = ?,
+              published_at = COALESCE(?, published_at), due_at = COALESCE(?, due_at),
+              brief = COALESCE(?, brief), url = COALESCE(?, url), updated_at = ?
+       WHERE id = ?`
+    ).run(
+      task.courseId,
+      task.courseName,
+      task.activityId,
+      task.title,
+      task.type,
+      task.publishedAt ?? null,
+      task.dueAt ?? null,
+      task.brief ?? null,
+      task.url ?? null,
+      new Date().toISOString(),
+      task.id
     )
   }
 
