@@ -22,6 +22,7 @@ import type {
 } from '../../shared/messaging'
 import type { TimetableSnapshot } from '../../shared/timetable'
 import type { AuditLogEntry, AuditLogQuery } from '../../shared/contracts'
+import { cleanCourseName } from '../../shared/courseName'
 import { logWarn } from './logger'
 
 type DatabaseInstance = {
@@ -664,6 +665,19 @@ export class Store {
     }))
   }
 
+  /** 健康页只读汇总：每个平台有多少条会话游标、最后一次同步时间。 */
+  getMessageSyncSummary(): Array<{ platform: ChatPlatform; threads: number; lastSyncAt?: string }> {
+    const rows = this.db.prepare(
+      `SELECT platform, COUNT(*) AS threads, MAX(updated_at) AS lastSyncAt
+       FROM message_sync_state GROUP BY platform ORDER BY platform`
+    ).all() as Array<Record<string, unknown>>
+    return rows.map((row) => ({
+      platform: String(row.platform) as ChatPlatform,
+      threads: Number(row.threads ?? 0),
+      lastSyncAt: row.lastSyncAt ? String(row.lastSyncAt) : undefined
+    }))
+  }
+
   saveMessageSyncStates(platform: ChatPlatform, cursors: MessageSyncCursor[]): void {
     if (!cursors.length) return
     const statement = this.db.prepare(
@@ -768,13 +782,17 @@ export class Store {
 
   saveTimetable(snapshot: TimetableSnapshot): void {
     this.db.exec('DELETE FROM timetable_entries')
+    const cleanSnapshot: TimetableSnapshot = {
+      ...snapshot,
+      entries: snapshot.entries.map((entry) => ({ ...entry, courseName: cleanCourseName(entry.courseName) }))
+    }
     const statement = this.db.prepare(
       `INSERT INTO timetable_entries
        (id, semester_id, course_name, teacher, room, day_of_week, start_section, end_section, week_mask, weeks, updated_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     )
     const now = new Date().toISOString()
-    for (const entry of snapshot.entries) {
+    for (const entry of cleanSnapshot.entries) {
       statement.run(
         entry.id,
         snapshot.semesterId ?? null,
@@ -791,14 +809,18 @@ export class Store {
     }
     this.db.prepare(
       'INSERT OR REPLACE INTO timetable_meta (key, value) VALUES (?, ?)'
-    ).run('snapshot', JSON.stringify(snapshot))
+    ).run('snapshot', JSON.stringify(cleanSnapshot))
   }
 
   getTimetable(): TimetableSnapshot | null {
     const row = this.db.prepare('SELECT value FROM timetable_meta WHERE key = ?').get('snapshot') as { value?: string } | undefined
     if (!row?.value) return null
     try {
-      return JSON.parse(row.value) as TimetableSnapshot
+      const snapshot = JSON.parse(row.value) as TimetableSnapshot
+      return {
+        ...snapshot,
+        entries: snapshot.entries.map((entry) => ({ ...entry, courseName: cleanCourseName(entry.courseName) }))
+      }
     } catch {
       return null
     }
@@ -1196,7 +1218,7 @@ export class Store {
     return rows.map((row) => ({
       id: String(row.id),
       courseId: Number(row.courseId),
-      courseName: String(row.courseName),
+      courseName: cleanCourseName(String(row.courseName)),
       activityId: Number(row.activityId),
       title: String(row.title),
       type: String(row.type) as AssignmentTask['type'],
@@ -1226,7 +1248,7 @@ export class Store {
     ).run(
       task.id,
       task.courseId,
-      task.courseName,
+      cleanCourseName(task.courseName),
       task.activityId,
       task.title,
       task.type,
@@ -1266,7 +1288,7 @@ export class Store {
        WHERE id = ?`
     ).run(
       task.courseId,
-      task.courseName,
+      cleanCourseName(task.courseName),
       task.activityId,
       task.title,
       task.type,

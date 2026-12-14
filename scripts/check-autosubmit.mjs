@@ -702,6 +702,7 @@ check(
   }
   const lmsModule = loadModule('src/main/services/lms.ts', {
     electron: electronMock,
+    '../../shared/courseName': { cleanCourseName: (value) => String(value).replace(/\{\{[^}]+\}\}/g, '').trim() || String(value) },
     './database': { Store: class {} }
   })
   const { LmsService } = lmsModule
@@ -767,6 +768,7 @@ check(
     'node:module': { createRequire },
     'node:path': { join },
     'node:fs': { mkdirSync },
+    '../../shared/courseName': { cleanCourseName: (value) => String(value).replace(/\{\{[^}]+\}\}/g, '').trim() || String(value) },
     './logger': { logWarn: () => {} }
   })
   const store = new dbModule.Store()
@@ -959,6 +961,7 @@ check(
   }
   const { LmsService } = loadModule('src/main/services/lms.ts', {
     electron: electronMock,
+    '../../shared/courseName': { cleanCourseName: (value) => String(value).replace(/\{\{[^}]+\}\}/g, '').trim() || String(value) },
     './database': { Store: class {} }
   })
   const service = new LmsService(storeMock)

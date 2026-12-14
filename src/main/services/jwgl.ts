@@ -1,5 +1,6 @@
 import { BrowserWindow } from 'electron'
 import type { AppSettings } from '../../shared/types'
+import { cleanCourseName } from '../../shared/courseName'
 import {
   captchaImageScript,
   clickLoginButtonScript,
@@ -100,7 +101,7 @@ function parseTableHtml(html: string): { entries: TimetableEntry[]; maxWeek: num
     }
     if (match[2] !== undefined) {
       const args = splitArgs(match[2])
-      course = stripQuotes(args[3] ?? '')
+      course = cleanCourseName(stripQuotes(args[3] ?? ''))
       location = stripQuotes(args[5] ?? '')
       weekMask = stripQuotes(args[6] ?? '')
       continue

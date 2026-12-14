@@ -66,9 +66,13 @@ export function CampusPage({
             </div>
           </div>
           <div className="notice">
-            {status.online
-              ? `当前已在线：${status.account ?? '校园网账号'}。如果要在掉线后自动重登，请到「设置 → 校园网凭据」把账号密码保存到本机加密库。`
-              : '首次使用请到「设置 → 校园网凭据」填写账号、密码和运营商。保存后墨舟会尝试登录并持续守护；如果连续掉线 15 秒，会自动重登。'}
+            {status.configured && bootstrap.settings.autoLogin
+              ? `凭据已保存，自动重登已启用：掉线 15 秒后墨舟会自动重连${status.account ? `（账号 ${status.account}）` : ''}。`
+              : status.configured
+                ? '凭据已保存；自动重登当前关闭，可在「设置 → 校园网凭据」中开启。'
+                : status.online
+                  ? `当前已在线：${status.account ?? '校园网账号'}。如果要在掉线后自动重登，请到「设置 → 校园网凭据」把账号密码保存到本机加密库。`
+                  : '首次使用请到「设置 → 校园网凭据」填写账号、密码和运营商。保存后墨舟会尝试登录并持续守护；如果连续掉线 15 秒，会自动重登。'}
           </div>
           <div style={{ height: 14 }} />
           <div className="status-line"><span>凭据状态</span><span className={`pill ${status.configured ? 'jade' : 'crimson'}`}>{status.configured ? '已保存' : '未保存'}</span></div>

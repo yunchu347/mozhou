@@ -2,10 +2,7 @@ import { useEffect, useState } from 'react'
 import type { AssignmentTask, BootstrapPayload } from '../../shared/types'
 import { AppIcon } from '../icons'
 import { DawnState } from '../components/DawnState'
-
-function displayCourseName(value: string): string {
-  return Array.from(value).join('').replace(/\{\{[^}]+\}\}/g, '').trim() || value
-}
+import { cleanCourseName as displayCourseName } from '../../shared/courseName'
 
 function statusLabel(task: AssignmentTask): string {
   const map: Record<string, string> = {

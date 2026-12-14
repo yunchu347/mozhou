@@ -1,5 +1,6 @@
 import { BrowserWindow, session } from 'electron'
 import type { AssignmentTask, LmsCourse, LmsSyncResult, UserProfile } from '../../shared/types'
+import { cleanCourseName } from '../../shared/courseName'
 import { Store } from './database'
 
 const LMS = 'https://lms.ahmu.edu.cn'
@@ -96,10 +97,6 @@ export function resolveLmsDraftUrl(taskUrl: string | undefined, fallback: string
   } catch {
     return fallback
   }
-}
-
-function cleanCourseName(value: string): string {
-  return value.replace(/\{\{[^}]+\}\}/g, '').trim() || value
 }
 
 function mapCourses(payload: unknown): LmsCourse[] {

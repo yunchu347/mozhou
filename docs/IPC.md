@@ -85,6 +85,7 @@ type AppResult<T> =
 | `audit:list` | 查询条件 | `AuditLogPage` | 20s | 分页查询本机操作记录 |
 | `app:diagnostics` | 无 | `DiagnosticsSnapshot` | 20s | 读取运行快照与脱敏日志摘要 |
 | `app:export-diagnostics` | 无 | `{ path: string }` | 20s | 导出诊断包到用户数据目录 |
+| `app:cleanup` | `webview-cache \| old-backups` | `CleanupResult` | 30s | 清理 WebView 缓存或仅保留最近 3 份标准备份 |
 | `backup:list` | 无 | `BackupEntry[]` | 20s | 列出本地数据库备份 |
 | `backup:create` | 无 | `BackupEntry` | 20s | 立即创建数据库备份 |
 | `backup:restore` | `string` | `{ restored: boolean }` | 20s | 恢复指定备份并在完成后重启 |

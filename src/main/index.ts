@@ -25,6 +25,7 @@ import {
   validateCredentialInput,
   validateEhallFormRequest,
   validateEhallSubmitPayload,
+  validateCleanupTarget,
   validateHistoryQuery,
   validatePdfOpenAt,
   validatePdfPath,
@@ -357,6 +358,25 @@ async function buildDiagnostics(): Promise<Record<string, unknown>> {
   const memory = process.memoryUsage()
   const llbotStatus = llbot.status()
   const hardwareInfo = await hardware.detect()
+  const backupList = (() => {
+    try {
+      return backups.list()
+    } catch {
+      return []
+    }
+  })()
+  const backupBytes = backupList.reduce((sum, backup) => sum + backup.size, 0)
+  const auditTotal = store.countAuditLogs({ excludeHeartbeats: false })
+  const auditVisible = store.countAuditLogs({ excludeHeartbeats: true })
+  const heartbeatRows = Math.max(0, auditTotal - auditVisible)
+  let webviewCacheBytes = 0
+  try {
+    webviewCacheBytes = await session.fromPartition('persist:mozhou').getCacheSize()
+  } catch {
+    // A locked cache must not break the health snapshot.
+  }
+  const databaseBytes = existsSync(db) ? statSync(db).size : 0
+  const walBytes = existsSync(wal) ? statSync(wal).size : 0
   // IPC uses structured clone, so strip anything non-cloneable (functions,
   // class instances, undefined-valued keys) down to plain JSON.
   return JSON.parse(JSON.stringify({
@@ -367,14 +387,29 @@ async function buildDiagnostics(): Promise<Record<string, unknown>> {
     chrome: process.versions.chrome,
     node: process.versions.node,
     userDataPath: app.getPath('userData'),
-    databaseBytes: existsSync(db) ? statSync(db).size : 0,
-    walBytes: existsSync(wal) ? statSync(wal).size : 0,
+    databaseBytes,
+    walBytes,
     logBytes,
     uptimeSec: Math.round(process.uptime()),
     memoryRss: memory.rss,
     worker: messages.workerStats(),
     llbot: llbotStatus,
-    hardware: hardwareInfo
+    hardware: hardwareInfo,
+    backups: { count: backupList.length, bytes: backupBytes },
+    audit: {
+      total: auditTotal,
+      heartbeats: heartbeatRows,
+      heartbeatRatio: auditTotal > 0 ? heartbeatRows / auditTotal : 0
+    },
+    disk: {
+      databaseBytes,
+      walBytes,
+      logBytes,
+      backupBytes,
+      webviewCacheBytes,
+      totalBytes: databaseBytes + walBytes + logBytes + backupBytes + webviewCacheBytes
+    },
+    bridgeCursors: store.getMessageSyncSummary()
   }))
 }
 
@@ -463,6 +498,29 @@ function registerIpc(): void {
     store.audit('diagnostics.export', path, '导出诊断包')
     return { path }
   }, { timeoutMs: 20_000 })
+  registerHandler(IPC.appCleanup, validateCleanupTarget, async (target) => {
+    if (target === 'webview-cache') {
+      const ses = session.fromPartition('persist:mozhou')
+      const cacheBytes = await ses.getCacheSize().catch(() => 0)
+      await ses.clearCache()
+      store.audit('app.cleanup', target, `清理 WebView 缓存，释放 ${cacheBytes} 字节`)
+      return { target, removed: cacheBytes > 0 ? 1 : 0, freedBytes: cacheBytes, message: 'WebView 缓存已清理，登录状态不受影响' }
+    }
+    const before = backups.list()
+    const beforeBytes = before.reduce((sum, backup) => sum + backup.size, 0)
+    backups.prune(3)
+    const after = backups.list()
+    const afterBytes = after.reduce((sum, backup) => sum + backup.size, 0)
+    const removed = Math.max(0, before.length - after.length)
+    const freedBytes = Math.max(0, beforeBytes - afterBytes)
+    store.audit('app.cleanup', target, `清理旧备份 ${removed} 份，释放 ${freedBytes} 字节`)
+    return {
+      target,
+      removed,
+      freedBytes,
+      message: removed > 0 ? `已清理 ${removed} 份旧备份` : '没有可清理的旧备份'
+    }
+  }, { timeoutMs: 30_000 })
 
   registerHandler(IPC.credentialsStatus, asHost, (host) => vault.status(host))
   registerHandler(IPC.credentialsAutofill, noInput, async (): Promise<AutofillResult> => {

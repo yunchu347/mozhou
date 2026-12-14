@@ -96,6 +96,7 @@ try {
     'node:module': { createRequire },
     'node:path': { join },
     'node:fs': { mkdirSync },
+    '../../shared/courseName': { cleanCourseName: (value) => String(value).replace(/\{\{[^}]+\}\}/g, '').trim() || String(value) },
     './logger': { logWarn: () => {} }
   })
   store = new dbModule.Store()

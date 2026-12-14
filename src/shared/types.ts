@@ -14,6 +14,7 @@ export type AppPage =
   | 'notifications'
   | 'motion'
   | 'audit'
+  | 'health'
   | 'pdf'
   | 'settings'
   | 'web'
