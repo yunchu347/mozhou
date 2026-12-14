@@ -15,6 +15,16 @@
 ![设置](docs/screenshots/settings.png)
 
 
+## 1.12.0 版本概览
+
+- LMS 同步只合并课程与作业元数据，绝不覆盖本地流程状态：已有任务保留 `status`、三审三校结果、草稿、提交回执与用户备注，只有库里没有的新任务才按 `detected` 建档。
+- 审计日志去噪与索引：校园网 30 秒自动探测记为心跳、默认从「操作记录」排除，仅在线状态真实跳变或手动探测才落一条 `campus.status`；新增动作与时间索引，列表分页与导出不再全表扫描，导出跟随当前筛选。
+- 人工提交窗口：侧栏 LMS 任务新增 `tasks:open-window`，把草稿填进 LMS 页面由你自己点提交，不写回执、不改任务状态；附件 / 视频类任务明确标注「仅人工提交」并给出提示，本版不做自动上传。
+- 邮件桥接：新增 `EmailBridge`，`imapflow` 只读拉取 INBOX、`mailparser` 解析正文附件、`nodemailer` 经 SMTP 发信；凭据只进 DPAPI 加密库（host `email`），UID 游标持久化，发送前必须在消息中心二次确认。
+- PDF 文本提取与全文检索：新增 `pdf:search`，主进程逐页提取文字写入 SQLite `pdf_pages_fts`（trigram 分词，1–2 字走 LIKE 兜底），扫描件无文本层时明确提示，不改动 1.11.0 的内置 PDF viewer。
+- JSONL 收件箱加固：`<platform>-*.jsonl` 文件名严格校验、schema 校验、跨平台串号与重复 `message id` 去重、游标按文件 `{size, mtimeMs, lineCount, offset}` 增量与回退、单文件 / 单行 / 单条 / 条数上限，错误信息不泄露正文。
+- 文档与检查：新增 `check-audit.mjs`、`check-email.mjs`、`check-inbox.mjs` 接入 `pnpm test`；`docs/IPC.md`、`docs/MESSAGE_BRIDGES.md` 同步补齐。
+
 ## 1.11.0 版本概览
 
 - 消息桥接：新增 Telegram Bot API 真实适配器（long polling）：设置页可保存 Bot Token（DPAPI 加密，不进设置 JSON），消息中心可同步会话、查看历史并按能力发送；无 Token 或网络失败只影响 Telegram，不影响 QQ / 微信。
@@ -194,7 +204,7 @@ powershell -ExecutionPolicy Bypass -File scripts/build_sidecars.ps1
 | 飞书 | Webhook / 事件订阅 | 预留 | 预留 | 统一消息结构，另加适配器即可 |
 | 钉钉 | Stream 模式 | 预留 | 预留 | 同上 |
 | Telegram | Bot API 长轮询 | 是 | 是 | Token 存 Windows DPAPI 加密库，按设置间隔拉取 |
-| 邮件 | IMAP / SMTP | 预留 | 预留 | 发送前必须人工确认 |
+| 邮件 | IMAP 只读 / SMTP 确认发送 | 是 | 是 | 凭据存 Windows DPAPI（host `email`），发送前必须人工确认 |
 | 通用 | JSONL / HTTP | 预留 | 预留 | 任何系统按统一 JSON 推送 |
 
 快速检查：
